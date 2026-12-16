@@ -214,5 +214,29 @@ namespace PersonalApp.Controllers
 
             return Ok();
         }
+        [HttpGet("processing-orders/{userId}")]
+        public async Task<IActionResult>ProcessingOrders(int userId)
+        {
+            var orders =
+                await (
+                from ao in _context.AgentOrder
+                join o in _context.Orders
+                on ao.OrderId equals o.OrderId
+
+                where ao.UserId == userId
+                &&
+                ao.Status == "Processing"
+
+                select new
+                {
+                    o.OrderId,
+                    o.TotalAmount,
+                    o.DeliveryAddress,
+                    o.OrderStatus
+                }
+                ).ToListAsync();
+
+            return Ok(orders);
+        }
     }
 }
