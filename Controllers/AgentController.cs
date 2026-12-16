@@ -37,81 +37,30 @@ namespace PersonalApp.Controllers
 
         [HttpPut("pickup/{orderId}")]
         public async Task<IActionResult> PickupOrder(
-            int orderId)
+        int orderId)
         {
-            var order = await _context.Orders
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
+            var order =
+                await _context.Orders
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
 
             if (order == null)
                 return NotFound();
 
-            order.OrderStatus = "Order Picked Up";
+            order.OrderStatus =
+                "Order Picked Up";
 
-            var agentOrder = await _context.AgentOrder
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
+            var agentOrder =
+                await _context.AgentOrder
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
 
             if (agentOrder != null)
             {
-                agentOrder.Status = "Order Picked Up";
-                agentOrder.PickupDate = DateTime.Now;
-            }
+                agentOrder.Status =
+                    "Order Picked Up";
 
-            await _context.SaveChangesAsync();
-
-            return Ok(new
-            {
-                Message = "Order Picked Up Successfully"
-            });
-        }
-
-        // Processing
-
-        [HttpPut("processing/{orderId}")]
-        public async Task<IActionResult> ProcessingOrder(
-            int orderId)
-        {
-            var order = await _context.Orders
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
-
-            if (order == null)
-                return NotFound();
-
-            order.OrderStatus = "Processing";
-
-            await _context.SaveChangesAsync();
-
-            return Ok(new
-            {
-                Message = "Order Processing"
-            });
-        }
-
-        // Out For Delivery
-
-        [HttpPut("outfordelivery/{orderId}")]
-        public async Task<IActionResult> OutForDelivery(
-            int orderId)
-        {
-            var order = await _context.Orders
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
-
-            if (order == null)
-                return NotFound();
-
-            order.OrderStatus = "Out For Delivery";
-
-            var agentOrder = await _context.AgentOrder
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
-
-            if (agentOrder != null)
-            {
-                agentOrder.Status = "Out For Delivery";
-                agentOrder.OutForDeliveryDate =
+                agentOrder.PickupDate =
                     DateTime.Now;
             }
 
@@ -119,43 +68,12 @@ namespace PersonalApp.Controllers
 
             return Ok(new
             {
-                Message = "Order Out For Delivery"
+                Message = "Order Picked Up"
             });
         }
+
 
         // Delivered
-
-        [HttpPut("delivered/{orderId}")]
-        public async Task<IActionResult> Delivered(
-            int orderId)
-        {
-            var order = await _context.Orders
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
-
-            if (order == null)
-                return NotFound();
-
-            order.OrderStatus = "Delivered";
-
-            var agentOrder = await _context.AgentOrder
-                .FirstOrDefaultAsync(x =>
-                    x.OrderId == orderId);
-
-            if (agentOrder != null)
-            {
-                agentOrder.Status = "Delivered";
-                agentOrder.DeliveredDate =
-                    DateTime.Now;
-            }
-
-            await _context.SaveChangesAsync();
-
-            return Ok(new
-            {
-                Message = "Order Delivered"
-            });
-        }
         [HttpGet("assigned-orders/{userId}")]
         public async Task<IActionResult> GetAssignedOrders(
      int userId)
@@ -176,6 +94,125 @@ namespace PersonalApp.Controllers
                 ).ToListAsync();
 
             return Ok(orders);
+        }
+        [HttpGet("picked-orders/{userId}")]
+        public async Task<IActionResult> PickedOrders(
+    int userId)
+        {
+            var data =
+                await (
+                from ao in _context.AgentOrder
+                join o in _context.Orders
+                on ao.OrderId equals o.OrderId
+
+                where ao.UserId == userId
+                &&
+                ao.Status == "Order Picked Up"
+
+                select new
+                {
+                    o.OrderId,
+                    o.TotalAmount,
+                    o.DeliveryAddress,
+                    o.OrderStatus
+                }
+                ).ToListAsync();
+
+            return Ok(data);
+        }
+        [HttpPut("processing/{orderId}")]
+        public async Task<IActionResult> Processing(
+    int orderId)
+        {
+            var order =
+                await _context.Orders
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (order == null)
+                return NotFound();
+
+            order.OrderStatus =
+                "Processing";
+
+            var agentOrder =
+                await _context.AgentOrder
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (agentOrder != null)
+            {
+                agentOrder.Status =
+                    "Processing";
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok();
+        }
+        [HttpPut("out-for-delivery/{orderId}")]
+        public async Task<IActionResult>OutForDelivery(int orderId)
+        {
+            var order =
+                await _context.Orders
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (order == null)
+                return NotFound();
+
+            order.OrderStatus =
+                "Out For Delivery";
+
+            var agentOrder =
+                await _context.AgentOrder
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (agentOrder != null)
+            {
+                agentOrder.Status =
+                    "Out For Delivery";
+
+                agentOrder.OutForDeliveryDate =
+                    DateTime.Now;
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok();
+        }
+        [HttpPut("delivered/{orderId}")]
+        public async Task<IActionResult>Delivered(int orderId)
+        {
+            var order =
+                await _context.Orders
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (order == null)
+                return NotFound();
+
+            order.OrderStatus =
+                "Delivered";
+
+            var agentOrder =
+                await _context.AgentOrder
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (agentOrder != null)
+            {
+                agentOrder.Status =
+                    "Delivered";
+
+                agentOrder.DeliveredDate =
+                    DateTime.Now;
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok();
         }
     }
 }
