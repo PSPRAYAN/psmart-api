@@ -268,7 +268,7 @@ namespace PersonalApp.Controllers
             var agents =
                 await (
                 from u in _context.Users
-                join d in _context.DeliveryAgents
+                join d in _context.DeliveryAgent
                 on u.UserId equals d.UserId
                 where u.Role == "Agent"
                 select new

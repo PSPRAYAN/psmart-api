@@ -20,7 +20,7 @@ namespace PersonalApp.DAL
 
         public DbSet<OrderItem> OrderItems { get; set; }
         public DbSet<CustomerAddress> CustomerAddress { get; set; }
-        public DbSet<DeliveryAgent> DeliveryAgents { get; set; }
+        public DbSet<DeliveryAgent> DeliveryAgent{ get; set; }
 
         public DbSet<AgentOrder> AgentOrder { get; set; }
 
