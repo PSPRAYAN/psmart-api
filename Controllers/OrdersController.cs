@@ -271,10 +271,15 @@ namespace PersonalApp.Controllers
             return Ok(result);
         }
         [HttpGet("all-orders")]
+  
         public async Task<IActionResult> GetAllOrders()
         {
             var orders =
                 await _context.Orders
+                .Where(o =>
+                    !_context.AgentOrder
+                    .Any(a => a.OrderId == o.OrderId)
+                )
                 .OrderByDescending(x => x.OrderId)
                 .Select(x => new
                 {
