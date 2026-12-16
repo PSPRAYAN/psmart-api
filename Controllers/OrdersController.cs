@@ -270,6 +270,24 @@ namespace PersonalApp.Controllers
 
             return Ok(result);
         }
+        [HttpGet("all-orders")]
+        public async Task<IActionResult> GetAllOrders()
+        {
+            var orders =
+                await _context.Orders
+                .OrderByDescending(x => x.OrderId)
+                .Select(x => new
+                {
+                    x.OrderId,
+                    x.OrderDate,
+                    x.TotalAmount,
+                    x.DeliveryAddress,
+                    x.OrderStatus
+                })
+                .ToListAsync();
+
+            return Ok(orders);
+        }
 
     }
 

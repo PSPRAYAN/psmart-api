@@ -262,5 +262,70 @@ namespace PersonalApp.Controllers
 
             return Ok(orders);
         }
+        [HttpGet("agents")]
+        public async Task<IActionResult> GetAgents()
+        {
+            var agents =
+                await (
+                from u in _context.Users
+                join d in _context.DeliveryAgents
+                on u.UserId equals d.UserId
+                where u.Role == "Agent"
+                select new
+                {
+                    u.UserId,
+                    u.UserName,
+                    d.Area
+                }
+                ).ToListAsync();
+
+            return Ok(agents);
+        }
+        [HttpPost("assign-order")]
+        public async Task<IActionResult> AssignOrder(
+    int orderId,
+    int userId)
+        {
+            var exists =
+                await _context.AgentOrder
+                .AnyAsync(x =>
+                    x.OrderId == orderId);
+
+            if (exists)
+            {
+                return BadRequest(
+                    "Order already assigned"
+                );
+            }
+
+            var agentOrder =
+                new AgentOrder
+                {
+                    OrderId = orderId,
+                    UserId = userId,
+                    AssignedDate = DateTime.Now,
+                    Status = "Assigned"
+                };
+
+            _context.AgentOrder
+                .Add(agentOrder);
+
+            var order =
+                await _context.Orders
+                .FirstOrDefaultAsync(
+                    x => x.OrderId == orderId);
+
+            if (order != null)
+            {
+                order.OrderStatus =
+                    "Assigned";
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok(
+                "Assigned Successfully"
+            );
+        }
     }
 }
