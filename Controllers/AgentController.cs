@@ -26,7 +26,7 @@ namespace PersonalApp.Controllers
             int agentId)
         {
             var orders = await _context.AgentOrder
-                .Where(x => x.AgentId == agentId)
+                .Where(x => x.UserId == agentId)
                 .OrderByDescending(x => x.AgentOrderId)
                 .ToListAsync();
 
@@ -158,26 +158,22 @@ namespace PersonalApp.Controllers
         }
         [HttpGet("assigned-orders/{userId}")]
         public async Task<IActionResult> GetAssignedOrders(
-    int userId)
+     int userId)
         {
             var orders =
                 await (
                     from ao in _context.AgentOrder
                     join o in _context.Orders
                         on ao.OrderId equals o.OrderId
-                    where ao.AgentId == userId
+                    where ao.UserId == userId
                     select new
                     {
                         o.OrderId,
-                        o.OrderDate,
                         o.TotalAmount,
                         o.DeliveryAddress,
-                        o.OrderStatus,
-                        ao.Status
+                        o.OrderStatus
                     }
-                )
-                .OrderByDescending(x => x.OrderId)
-                .ToListAsync();
+                ).ToListAsync();
 
             return Ok(orders);
         }

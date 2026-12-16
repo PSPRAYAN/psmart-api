@@ -6,7 +6,7 @@
 
         public int OrderId { get; set; }
 
-        public int AgentId { get; set; }
+        public int UserId { get; set; }
 
         public DateTime? AssignedDate { get; set; }
 
@@ -16,6 +16,6 @@
 
         public DateTime? DeliveredDate { get; set; }
 
-        public string Status { get; set; } = string.Empty;
+        public string? Status { get; set; }
     }
 }
