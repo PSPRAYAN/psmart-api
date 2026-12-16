@@ -52,12 +52,20 @@ namespace PersonalApp.Controllers
                     Products = products.Select(p => new
                     {
                         p.ProductId,
-                        p.ProductName,
-                        p.Description,
-                        p.Price,
-                        p.Quantity,
-                        p.OfferPercentage,
 
+                        p.ProductName,
+
+                        p.Description,
+
+                        p.MRP,
+
+                        p.SellerPrice,
+
+                        p.SellingPrice,
+
+                        p.DiscountPercentage,
+
+                        p.Quantity,
                         ImageUrl =
                         p.ProductImages.Any()
                         ? p.ProductImages.First().ImageUrl
@@ -97,19 +105,27 @@ int pageSize = 20)
         {
             var products = await _context.Products
                 .Include(x => x.ProductImages)
-                .Where(x =>
-                    x.Status == "Approved" &&
-                    x.OfferPercentage > 0)
-                .OrderByDescending(x => x.OfferPercentage)
+               .Where(x =>
+    x.Status == "Approved" &&
+    x.DiscountPercentage > 0)
+
+.OrderByDescending(
+    x => x.DiscountPercentage)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
                 .Select(x => new
                 {
                     x.ProductId,
+
                     x.ProductName,
-                    x.Price,
+
+                    x.MRP,
+
+                    x.SellingPrice,
+
+                    x.DiscountPercentage,
+
                     x.Quantity,
-                    x.OfferPercentage,
 
                     ImageUrl = x.ProductImages
                         .Select(i => i.ImageUrl)
@@ -136,10 +152,16 @@ int pageSize = 20)
                 .Select(x => new
                 {
                     x.ProductId,
+
                     x.ProductName,
-                    x.Price,
+
+                    x.MRP,
+
+                    x.SellingPrice,
+
+                    x.DiscountPercentage,
+
                     x.Quantity,
-                    x.OfferPercentage,
 
                     ImageUrl = x.ProductImages
                         .Select(i => i.ImageUrl)

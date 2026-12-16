@@ -176,14 +176,40 @@ namespace PersonalApp.Controllers
             });
         }
         [HttpPut("approve/{id}")]
-        public async Task<IActionResult> ApproveProduct(int id)
+        public async Task<IActionResult> ApproveProduct(
+    int id,
+    ApproveProductDto dto)
         {
             var product =
                 await _context.Products
-                .FirstOrDefaultAsync(x => x.ProductId == id);
+                .FirstOrDefaultAsync(
+                    x => x.ProductId == id);
 
             if (product == null)
                 return NotFound();
+
+            product.ProfitPercentage =
+                dto.ProfitPercentage;
+
+            product.SellingPrice =
+                product.SellerPrice +
+                (
+                    product.SellerPrice *
+                    dto.ProfitPercentage / 100
+                );
+
+            product.DiscountPercentage =
+                Math.Round(
+                    (
+                        (
+                            product.MRP -
+                            product.SellingPrice
+                        )
+                        /
+                        product.MRP
+                    ) * 100,
+                    2
+                );
 
             product.Status = "Approved";
 
@@ -230,7 +256,15 @@ namespace PersonalApp.Controllers
 
             existing.ProductName = product.ProductName;
             existing.Description = product.Description;
-            existing.Price = product.Price;
+            existing.MRP = product.MRP;
+
+            existing.SellerPrice = product.SellerPrice;
+
+            existing.ProfitPercentage = product.ProfitPercentage;
+
+            existing.SellingPrice = product.SellingPrice;
+
+            existing.DiscountPercentage = product.DiscountPercentage;
             existing.Quantity = product.Quantity;
             existing.Status = product.Status;
 
@@ -254,13 +288,15 @@ namespace PersonalApp.Controllers
 
                 product.ProductName = dto.ProductName;
                 product.Description = dto.Description;
-                product.Price = dto.Price;
                 product.ProductTypeId = dto.ProductTypeId;
                 product.Quantity = dto.Quantity;
+                product.MRP = dto.MRP;
 
+                product.SellerPrice = dto.SellerPrice;
+                product.DiscountPercentage = 0;
                 // Reapprove through admin again
                 product.Status = "Pending";
-
+                product.ProfitPercentage = 0;
                 //----------------------------------
                 // Existing images from UI
                 //----------------------------------
@@ -391,10 +427,17 @@ namespace PersonalApp.Controllers
                 {
                     ProductName = dto.ProductName,
                     Description = dto.Description,
-                    Price = dto.Price,
                     Quantity = dto.Quantity,
+                    MRP = dto.MRP,
+
+                    SellerPrice = dto.SellerPrice,
+
+                    ProfitPercentage = 0,
+
+                    SellingPrice = dto.SellerPrice,
+
+                    DiscountPercentage = 0,
                     SellerId = dto.SellerId,
-                    OfferPercentage = dto.OfferPercentage,
                     ProductTypeId = dto.ProductTypeId,
                     Status = "Pending",
                     CreatedDate = DateTime.Now
@@ -571,10 +614,11 @@ namespace PersonalApp.Controllers
         {
             var products = await _context.Products
                 .Include(x => x.ProductImages)
-                .Where(x =>
-                    x.Status == "Approved" &&
-                    x.OfferPercentage > 0)
-                .OrderByDescending(x => x.OfferPercentage)
+               .Where(x =>
+    x.Status == "Approved" &&
+    x.DiscountPercentage > 0)
+.OrderByDescending(
+    x => x.DiscountPercentage)
                 .ThenByDescending(x => x.CreatedDate)
                 .Take(12)
                 .ToListAsync();

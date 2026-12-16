@@ -86,9 +86,18 @@ namespace PersonalApp.Controllers
                             product.ProductId,
                             product.ProductName,
                             product.Description,
-                            product.Price,
+
+                            product.MRP,
+
+                            product.SellerPrice,
+
+                            product.SellingPrice,
+
+                            product.ProfitPercentage,
+
+                            product.DiscountPercentage,
+
                             product.Quantity,
-                            product.OfferPercentage,
 
                             ProductImages =
                                 product.ProductImages
@@ -207,17 +216,27 @@ GetCartCount(int customerId)
                 cartItems.Sum(x => x.Quantity);
 
             var grandTotal =
-                cartItems.Sum(x =>
-                    x.Quantity *
-                    x.Product.Price);
+    cartItems.Sum(x =>
+        x.Quantity *
+        x.Product.SellingPrice);
+
+            var mrpTotal =
+      cartItems.Sum(x =>
+          x.Quantity *
+          x.Product.MRP);
+
+            var discount =
+                mrpTotal - grandTotal;
 
             return Ok(new
             {
                 TotalItems = totalItems,
 
+                MRPAmount = mrpTotal,
+
                 SubTotal = grandTotal,
 
-                Discount = 0,
+                Discount = discount,
 
                 DeliveryCharge = 0,
 

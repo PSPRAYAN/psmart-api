@@ -8,23 +8,31 @@
 
         public string Description { get; set; }
 
-        public decimal Price { get; set; }
+        public decimal MRP { get; set; }
+
+        public decimal SellerPrice { get; set; }
+
+        public decimal ProfitPercentage { get; set; }
+
+        public decimal SellingPrice { get; set; }
+
+        public decimal DiscountPercentage { get; set; }
 
         public int Quantity { get; set; }
-
-        public decimal OfferPercentage { get; set; }
 
         public int SellerId { get; set; }
 
         public string Status { get; set; }
+
         public int ProductTypeId { get; set; }
-        public ICollection<ProductImage> ProductImages { get; set; }
-       = new List<ProductImage>();
-        public ICollection<Cart> Carts
+
+        public DateTime CreatedDate { get; set; }
+
+        public ICollection<ProductImage> ProductImages
         {
             get;
             set;
         }
-        public DateTime CreatedDate { get; set; }
+        = new List<ProductImage>();
     }
 }

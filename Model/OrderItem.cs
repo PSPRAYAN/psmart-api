@@ -11,5 +11,10 @@
         public int Quantity { get; set; }
 
         public decimal Price { get; set; }
+        public decimal MRP { get; set; }
+
+        public decimal SellingPrice { get; set; }
+
+        public decimal DiscountPercentage { get; set; }
     }
 }

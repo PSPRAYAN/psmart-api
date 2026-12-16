@@ -39,7 +39,7 @@ namespace PersonalApp.Controllers
                 if (product != null)
                 {
                     grandTotal +=
-                        product.Price * cart.Quantity;
+    product.SellingPrice * cart.Quantity;
                 }
             }
 
@@ -66,13 +66,24 @@ namespace PersonalApp.Controllers
                 if (product != null)
                 {
                     _context.OrderItems.Add(
-                        new OrderItem
-                        {
-                            OrderId = order.OrderId,
-                            ProductId = cart.ProductId,
-                            Quantity = cart.Quantity,
-                            Price = product.Price
-                        });
+     new OrderItem
+     {
+         OrderId = order.OrderId,
+
+         ProductId = cart.ProductId,
+
+         Quantity = cart.Quantity,
+
+         Price = product.SellingPrice,
+
+         MRP = product.MRP,
+
+         SellingPrice = product.SellingPrice,
+
+         DiscountPercentage =
+             product.DiscountPercentage
+     });
+
                 }
             }
 
@@ -154,7 +165,7 @@ namespace PersonalApp.Controllers
                     if (product != null)
                     {
                         grandTotal +=
-                            product.Price * cart.Quantity;
+                            product.SellingPrice * cart.Quantity;
                     }
                 }
 
@@ -181,13 +192,24 @@ namespace PersonalApp.Controllers
                     if (product != null)
                     {
                         _context.OrderItems.Add(
-                            new OrderItem
-                            {
-                                OrderId = order.OrderId,
-                                ProductId = cart.ProductId,
-                                Quantity = cart.Quantity,
-                                Price = product.Price
-                            });
+    new OrderItem
+    {
+        OrderId = order.OrderId,
+
+        ProductId = cart.ProductId,
+
+        Quantity = cart.Quantity,
+
+        Price = product.SellingPrice,
+
+        MRP = product.MRP,
+
+        SellingPrice = product.SellingPrice,
+
+        DiscountPercentage =
+            product.DiscountPercentage
+    });
+
                     }
                 }
 
@@ -246,8 +268,18 @@ namespace PersonalApp.Controllers
                     items.Add(new
                     {
                         item.OrderItemId,
+
                         item.Quantity,
+
                         item.Price,
+
+                        MRP = item.MRP,
+
+                        SellingPrice = item.SellingPrice,
+
+                        DiscountPercentage =
+          item.DiscountPercentage,
+
                         Product = product
                     });
                 }
