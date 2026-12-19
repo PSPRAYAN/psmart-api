@@ -409,6 +409,175 @@ namespace PersonalApp.Controllers
                 });
             }
         }
+        // =============================================
+        // PS MART FASHION PRODUCTS API
+        // =============================================
+
+        [HttpGet("fashion-products")]
+        public async Task<IActionResult> GetFashionProducts(
+            string category = "All",
+            int page = 1,
+            int pageSize = 20)
+        {
+            try
+            {
+                page = Math.Max(1, page);
+                pageSize = Math.Clamp(pageSize, 1, 50);
+
+                // FASHION CATEGORY KEYWORDS
+
+                string[] fashionTypes =
+                {
+            "Fashion",
+            "Women",
+            "Men",
+            "Saree",
+            "Kurti",
+            "Dress",
+            "Shirt",
+            "T-Shirt",
+            "Jeans",
+            "Trouser",
+            "Leggings",
+            "Jewellery",
+            "Jewelry",
+            "Ornaments",
+            "Necklace",
+            "Earring",
+            "Bangle",
+            "Ring",
+            "Anklet",
+            "Footwear",
+            "Shoes",
+            "Sandals",
+            "Slippers",
+            "Heels",
+            "Kids",
+            "Baby Wear",
+            "Handbags",
+            "Wallet",
+            "Belt",
+            "Watch",
+            "Accessories"
+        };
+
+                // GET MATCHING PRODUCT TYPES
+
+                var types = await _context.ProductTypes
+                    .Where(x => x.Status)
+                    .Select(x => new
+                    {
+                        x.ProductTypeId,
+                        x.TypeName
+                    })
+                    .ToListAsync();
+
+                var selectedTypes = types
+                    .Where(t =>
+                        fashionTypes.Any(keyword =>
+                            t.TypeName.Contains(
+                                keyword,
+                                StringComparison.OrdinalIgnoreCase
+                            )
+                        )
+                    );
+
+                // FILTER BY CATEGORY
+
+                if (!string.IsNullOrWhiteSpace(category)
+                    && category != "All")
+                {
+                    selectedTypes = selectedTypes.Where(t =>
+                        t.TypeName.Contains(
+                            category,
+                            StringComparison.OrdinalIgnoreCase
+                        )
+                    );
+                }
+
+                var typeIds = selectedTypes
+                    .Select(x => x.ProductTypeId)
+                    .ToList();
+
+                // APPROVED PRODUCTS ONLY
+
+                var query = _context.Products
+                    .AsNoTracking()
+                    .Where(p =>
+                        p.Status == "Approved"
+                        && typeIds.Contains(p.ProductTypeId)
+                    );
+
+                var totalRecords = await query.CountAsync();
+
+                // PRODUCT DETAILS WITH PRICING
+
+                var products = await query
+                    .OrderByDescending(p => p.ProductId)
+                    .Skip((page - 1) * pageSize)
+                    .Take(pageSize)
+                    .Select(p => new
+                    {
+                        p.ProductId,
+
+                        p.ProductName,
+
+                        p.Description,
+
+                        p.ProductTypeId,
+
+                        p.Quantity,
+
+                        p.MRP,
+
+                        p.SellingPrice,
+
+                        p.DiscountPercentage,
+
+                        ImageUrl = p.ProductImages
+                            .OrderBy(i => i.DisplayOrder)
+                            .Select(i => i.ImageUrl)
+                            .FirstOrDefault(),
+
+                        ProductImages = p.ProductImages
+                            .OrderBy(i => i.DisplayOrder)
+                            .Select(i => new
+                            {
+                                i.ImageUrl,
+                                i.DisplayOrder
+                            })
+                            .ToList()
+                    })
+                    .ToListAsync();
+
+                return Ok(new
+                {
+                    Success = true,
+
+                    Category = category,
+
+                    Page = page,
+
+                    PageSize = pageSize,
+
+                    TotalRecords = totalRecords,
+
+                    TotalPages = (int)Math.Ceiling(
+                        totalRecords / (double)pageSize
+                    ),
+
+                    Data = products
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "Unable to load fashion products"
+                });
+            }
+        }
 
     }
 
