@@ -241,7 +241,7 @@ namespace PersonalApp.Controllers
 
         [HttpGet("details/{customerId}")]
         public async Task<IActionResult> GetOrderDetails(
-    int customerId)
+            int customerId)
         {
             var orders = await _context.Orders
                 .Where(x => x.CustomerId == customerId)
@@ -258,6 +258,9 @@ namespace PersonalApp.Controllers
                     .Where(x => x.OrderId == order.OrderId)
                     .ToListAsync();
 
+                decimal totalMRP = 0;
+                decimal totalSaved = 0;
+
                 foreach (var item in orderItems)
                 {
                     var product = await _context.Products
@@ -265,20 +268,33 @@ namespace PersonalApp.Controllers
                         .FirstOrDefaultAsync(x =>
                             x.ProductId == item.ProductId);
 
+                    decimal itemMRP =
+                        item.MRP * item.Quantity;
+
+                    decimal itemTotal =
+                        item.SellingPrice * item.Quantity;
+
+                    decimal itemSaved = Math.Max(
+                        0m,
+                        item.MRP - item.SellingPrice
+                    ) * item.Quantity;
+
+                    totalMRP += itemMRP;
+                    totalSaved += itemSaved;
+
                     items.Add(new
                     {
                         item.OrderItemId,
-
                         item.Quantity,
-
                         item.Price,
 
-                        MRP = item.MRP,
+                        item.MRP,
+                        item.SellingPrice,
+                        item.DiscountPercentage,
 
-                        SellingPrice = item.SellingPrice,
-
-                        DiscountPercentage =
-          item.DiscountPercentage,
+                        ItemMRP = itemMRP,
+                        ItemTotal = itemTotal,
+                        ItemSaved = itemSaved,
 
                         Product = product
                     });
@@ -289,12 +305,13 @@ namespace PersonalApp.Controllers
                     order.OrderId,
                     order.OrderDate,
                     order.TotalAmount,
-
                     order.Status,
-
                     order.OrderStatus,
-
                     order.DeliveryAddress,
+
+                    MRPAmount = totalMRP,
+
+                    TotalSaved = totalSaved,
 
                     Items = items
                 });
@@ -303,27 +320,94 @@ namespace PersonalApp.Controllers
             return Ok(result);
         }
         [HttpGet("all-orders")]
-  
         public async Task<IActionResult> GetAllOrders()
         {
-            var orders =
-                await _context.Orders
+            var orders = await _context.Orders
+
+                // Keep existing unassigned-order filter
                 .Where(o =>
                     !_context.AgentOrder
-                    .Any(a => a.OrderId == o.OrderId)
+                        .Any(a => a.OrderId == o.OrderId)
                 )
+
                 .OrderByDescending(x => x.OrderId)
+
                 .Select(x => new
                 {
                     x.OrderId,
                     x.OrderDate,
                     x.TotalAmount,
                     x.DeliveryAddress,
-                    x.OrderStatus
+                    x.OrderStatus,
+
+                    // Total MRP of all products
+                    MRPAmount = _context.OrderItems
+                        .Where(i => i.OrderId == x.OrderId)
+                        .Sum(i => (decimal?)(
+                            i.MRP * i.Quantity
+                        )) ?? 0m,
+
+                    // Total customer savings
+                    TotalSaved = _context.OrderItems
+                        .Where(i => i.OrderId == x.OrderId)
+                        .Sum(i => (decimal?)(
+                            (
+                                i.MRP > i.SellingPrice
+                                    ? i.MRP - i.SellingPrice
+                                    : 0m
+                            ) * i.Quantity
+                        )) ?? 0m
+
                 })
                 .ToListAsync();
 
             return Ok(orders);
+        }
+        // =======================================
+        // GET CUSTOMER TOTAL MONEY SAVED
+        // =======================================
+
+        [HttpGet("customer-savings/{customerId}")]
+        public async Task<IActionResult>
+            GetCustomerTotalSavings(int customerId)
+        {
+            try
+            {
+                var orderItems = await (
+                    from item in _context.OrderItems
+
+                    join order in _context.Orders
+                        on item.OrderId equals order.OrderId
+
+                    where order.CustomerId == customerId
+
+                    select new
+                    {
+                        item.MRP,
+                        item.SellingPrice,
+                        item.Quantity
+                    }
+                ).ToListAsync();
+
+                decimal totalSaved = orderItems.Sum(x =>
+                    Math.Max(
+                        0m,
+                        x.MRP - x.SellingPrice
+                    ) * x.Quantity
+                );
+
+                return Ok(new
+                {
+                    TotalSaved = totalSaved
+                });
+            }
+            catch (Exception ex)
+            {
+                return StatusCode(500, new
+                {
+                    Message = "Unable to calculate savings"
+                });
+            }
         }
 
     }
