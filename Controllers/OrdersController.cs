@@ -410,107 +410,139 @@ namespace PersonalApp.Controllers
             }
         }
         // =============================================
-        // PS MART FASHION PRODUCTS API
+        // PS MART FASHION PRODUCTS BY PRODUCT TYPE ID
+        // =============================================
+
+        [HttpGet("fashion-categories")]
+        public async Task<IActionResult>
+        GetFashionCategories()
+        {
+            var fashionId = await _context.ProductTypes
+                .Where(x =>
+                    x.TypeName == "Fashion" &&
+                    x.Status)
+                .Select(x => x.ProductTypeId)
+                .FirstOrDefaultAsync();
+
+            if (fashionId == 0)
+            {
+                return NotFound(new
+                {
+                    Message = "Fashion category not found"
+                });
+            }
+
+            var categories = await _context.ProductTypes
+                .Where(x =>
+                    x.Status &&
+                    (
+                        x.ProductTypeId == fashionId ||
+                        x.ParentProductTypeId == fashionId
+                    ))
+                .OrderBy(x => x.DisplayOrder)
+                .ThenBy(x => x.TypeName)
+                .Select(x => new
+                {
+                    x.ProductTypeId,
+                    x.TypeName,
+                    x.Status,
+                    x.DisplayOrder
+                })
+                .ToListAsync();
+
+            return Ok(categories);
+        }
+        // =============================================
+        // GET FASHION PRODUCTS BY PRODUCT TYPE ID
         // =============================================
 
         [HttpGet("fashion-products")]
         public async Task<IActionResult> GetFashionProducts(
-            string category = "All",
+            int productTypeId,
             int page = 1,
             int pageSize = 20)
         {
             try
             {
-                page = Math.Max(1, page);
-                pageSize = Math.Clamp(pageSize, 1, 50);
+                // VALIDATE PRODUCT TYPE ID
 
-                // FASHION CATEGORY KEYWORDS
-
-                string[] fashionTypes =
+                if (productTypeId <= 0)
                 {
-            "Fashion",
-            "Women",
-            "Men",
-            "Saree",
-            "Kurti",
-            "Dress",
-            "Shirt",
-            "T-Shirt",
-            "Jeans",
-            "Trouser",
-            "Leggings",
-            "Jewellery",
-            "Jewelry",
-            "Ornaments",
-            "Necklace",
-            "Earring",
-            "Bangle",
-            "Ring",
-            "Anklet",
-            "Footwear",
-            "Shoes",
-            "Sandals",
-            "Slippers",
-            "Heels",
-            "Kids",
-            "Baby Wear",
-            "Handbags",
-            "Wallet",
-            "Belt",
-            "Watch",
-            "Accessories"
-        };
-
-                // GET MATCHING PRODUCT TYPES
-
-                var types = await _context.ProductTypes
-                    .Where(x => x.Status)
-                    .Select(x => new
+                    return BadRequest(new
                     {
-                        x.ProductTypeId,
-                        x.TypeName
-                    })
-                    .ToListAsync();
-
-                var selectedTypes = types
-                    .Where(t =>
-                        fashionTypes.Any(keyword =>
-                            t.TypeName.Contains(
-                                keyword,
-                                StringComparison.OrdinalIgnoreCase
-                            )
-                        )
-                    );
-
-                // FILTER BY CATEGORY
-
-                if (!string.IsNullOrWhiteSpace(category)
-                    && category != "All")
-                {
-                    selectedTypes = selectedTypes.Where(t =>
-                        t.TypeName.Contains(
-                            category,
-                            StringComparison.OrdinalIgnoreCase
-                        )
-                    );
+                        Success = false,
+                        Message = "Valid ProductTypeId is required"
+                    });
                 }
 
-                var typeIds = selectedTypes
-                    .Select(x => x.ProductTypeId)
-                    .ToList();
+                // PAGINATION VALIDATION
 
-                // APPROVED PRODUCTS ONLY
+                page = Math.Max(1, page);
+
+                pageSize = Math.Clamp(pageSize, 1, 50);
+
+
+                // =====================================
+                // CHECK SELECTED PRODUCT TYPE
+                // =====================================
+
+                var productType = await _context.ProductTypes
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(x =>
+                        x.ProductTypeId == productTypeId &&
+                        x.Status
+                    );
+
+                if (productType == null)
+                {
+                    return NotFound(new
+                    {
+                        Success = false,
+                        Message = "Product Type Not Found"
+                    });
+                }
+
+
+                // =====================================
+                // GET SELECTED CATEGORY AND CHILDREN
+                // =====================================
+
+                var categoryIds = await _context.ProductTypes
+                    .AsNoTracking()
+                    .Where(x =>
+                        x.Status &&
+                        (
+                            x.ProductTypeId == productTypeId ||
+                            x.ParentProductTypeId == productTypeId
+                        )
+                    )
+                    .Select(x => x.ProductTypeId)
+                    .ToListAsync();
+
+
+                // =====================================
+                // GET APPROVED PRODUCTS
+                // =====================================
 
                 var query = _context.Products
                     .AsNoTracking()
                     .Where(p =>
-                        p.Status == "Approved"
-                        && typeIds.Contains(p.ProductTypeId)
+                        p.Status == "Approved" &&
+                        categoryIds.Contains(p.ProductTypeId)
                     );
 
-                var totalRecords = await query.CountAsync();
 
-                // PRODUCT DETAILS WITH PRICING
+                // =====================================
+                // GET TOTAL PRODUCT COUNT
+                // =====================================
+
+                var totalRecords =
+                    await query.CountAsync();
+
+
+                // =====================================
+                // GET PAGINATED PRODUCTS
+                // =====================================
 
                 var products = await query
                     .OrderByDescending(p => p.ProductId)
@@ -518,26 +550,28 @@ namespace PersonalApp.Controllers
                     .Take(pageSize)
                     .Select(p => new
                     {
+                        // PRODUCT DETAILS
+
                         p.ProductId,
-
                         p.ProductName,
-
                         p.Description,
-
                         p.ProductTypeId,
-
                         p.Quantity,
 
+                        // CUSTOMER PRICING
+
                         p.MRP,
-
                         p.SellingPrice,
-
                         p.DiscountPercentage,
+
+                        // PRIMARY IMAGE
 
                         ImageUrl = p.ProductImages
                             .OrderBy(i => i.DisplayOrder)
                             .Select(i => i.ImageUrl)
                             .FirstOrDefault(),
+
+                        // PRODUCT GALLERY
 
                         ProductImages = p.ProductImages
                             .OrderBy(i => i.DisplayOrder)
@@ -550,11 +584,18 @@ namespace PersonalApp.Controllers
                     })
                     .ToListAsync();
 
+
+                // =====================================
+                // RETURN RESPONSE
+                // =====================================
+
                 return Ok(new
                 {
                     Success = true,
 
-                    Category = category,
+                    ProductTypeId = productTypeId,
+
+                    TypeName = productType.TypeName,
 
                     Page = page,
 
@@ -571,14 +612,17 @@ namespace PersonalApp.Controllers
             }
             catch (Exception ex)
             {
+                Console.WriteLine(
+                    "Fashion Products Error: " + ex.Message
+                );
+
                 return StatusCode(500, new
                 {
                     Success = false,
-                    Message = "Unable to load fashion products"
+                    Message = "Unable to load Fashion Products"
                 });
             }
         }
-
     }
 
-}
+    }
