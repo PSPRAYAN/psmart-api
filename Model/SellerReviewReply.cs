@@ -13,6 +13,8 @@ namespace PersonalApp.Model
 
         public int SellerId { get; set; }
 
+        [Required]
+        [MaxLength(2000)]
         public string ReplyText { get; set; } = string.Empty;
 
         public DateTime CreatedDate { get; set; } = DateTime.UtcNow;
