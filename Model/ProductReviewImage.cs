@@ -1,8 +1,11 @@
 ﻿
+using System.ComponentModel.DataAnnotations;
+
 namespace PersonalApp.Model
 {
     public class ProductReviewImage
     {
+        [Key]
         public int ReviewImageId { get; set; }
 
         public int ReviewId { get; set; }
