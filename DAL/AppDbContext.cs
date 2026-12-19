@@ -28,5 +28,9 @@ namespace PersonalApp.DAL
 
         public DbSet<ReturnProof> ReturnProofs { get; set; }
 
+        public DbSet<ProductReview> ProductReviews { get; set; }
+        public DbSet<ProductReviewImage> ProductReviewImages { get; set; }
+        public DbSet<SellerReviewReply> SellerReviewReplies { get; set; }
+
     }
 }
