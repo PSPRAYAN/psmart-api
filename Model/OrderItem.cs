@@ -16,5 +16,7 @@
         public decimal SellingPrice { get; set; }
 
         public decimal DiscountPercentage { get; set; }
+
+        public ProductReview? ProductReview { get; set; }
     }
 }

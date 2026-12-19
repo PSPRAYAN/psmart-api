@@ -34,5 +34,8 @@
             set;
         }
         = new List<ProductImage>();
+        public ICollection<ProductReview> Reviews { get; set; }
+   = new List<ProductReview>();
     }
+   
 }
