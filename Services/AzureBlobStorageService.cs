@@ -31,6 +31,9 @@ namespace PersonalApp.Services
         public async Task<string> UploadReviewImageAsync(
             IFormFile file)
         {
+            if (file == null || file.Length == 0)
+                throw new ArgumentException("Invalid image file.");
+
             string extension =
                 Path.GetExtension(file.FileName).ToLowerInvariant();
 
@@ -55,25 +58,37 @@ namespace PersonalApp.Services
             return blobClient.Uri.ToString();
         }
 
-        public async Task DeleteReviewImageAsync(string imageUrl)
+        public async Task DeleteReviewImageAsync(
+            string imageUrl)
         {
-            if (Uri.TryCreate(
+            if (!Uri.TryCreate(
                 imageUrl,
                 UriKind.Absolute,
                 out var uri))
             {
-                string blobName =
-                    Uri.UnescapeDataString(
-                        uri.AbsolutePath
-                            .Split(
-                                _container.Name + "/",
-                                StringSplitOptions.None)
-                            .Last());
-
-                await _container
-                    .GetBlobClient(blobName)
-                    .DeleteIfExistsAsync();
+                throw new ArgumentException(
+                    "Invalid Azure Blob image URL.");
             }
+
+            string prefix =
+                _container.Name + "/";
+
+            string path = Uri.UnescapeDataString(
+                uri.AbsolutePath.TrimStart('/'));
+
+            if (!path.StartsWith(
+                prefix,
+                StringComparison.Ordinal))
+            {
+                throw new ArgumentException(
+                    "Image URL does not belong to the configured container.");
+            }
+
+            string blobName = path.Substring(prefix.Length);
+
+            await _container
+                .GetBlobClient(blobName)
+                .DeleteIfExistsAsync();
         }
     }
 }
