@@ -7,6 +7,8 @@ using PersonalApp.Model;
 using System.Security.Claims;
 using PersonalApp.Model.PersonalApp.DTO.ProductReviews;
 using System.Linq;
+using PersonalApp.Services;
+
 
 namespace PersonalApp.Controllers
 {
@@ -16,129 +18,220 @@ namespace PersonalApp.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IWebHostEnvironment _environment;
+        private readonly AzureBlobStorageService _blobStorage;
 
         public ProductReviewsController(
             AppDbContext context,
-            IWebHostEnvironment environment)
+            IWebHostEnvironment environment, AzureBlobStorageService blobStorage)
         {
             _context = context;
             _environment = environment;
+            _blobStorage = blobStorage;
         }
 
         // CUSTOMER: Submit product review
+
         [Authorize]
         [HttpPost("add")]
         public async Task<IActionResult> AddReview(
             [FromForm] CreateProductReviewDto dto)
         {
-            // 1. Get logged-in customer ID from JWT
-            var userIdValue = User.FindFirst("UserId")?.Value;
+            var uploadedBlobUrls = new List<string>();
 
-            if (!int.TryParse(userIdValue, out int customerId))
-                return Unauthorized("Invalid customer token.");
-
-            // 2. Validate rating
-            if (dto.Rating < 1 || dto.Rating > 5)
-                return BadRequest("Rating must be between 1 and 5.");
-
-            // 3. Verify that this order item belongs to the customer
-            //    and matches the submitted product.
-            var purchasedItem = await (
-                from item in _context.OrderItems
-                join order in _context.Orders
-                    on item.OrderId equals order.OrderId
-                where item.OrderItemId == dto.OrderItemId
-                    && item.ProductId == dto.ProductId
-                    && order.CustomerId == customerId
-                select item
-            ).FirstOrDefaultAsync();
-
-            if (purchasedItem == null)
+            try
             {
-                return BadRequest(
-                    "You can review only products you have purchased.");
-            }
+                // 1. Get logged-in customer ID from JWT
+                var userIdValue = User.FindFirst("UserId")?.Value;
 
-            // 4. Prevent duplicate review for the same order item
-            bool alreadyReviewed = await _context.ProductReviews
-                .AnyAsync(x => x.OrderItemId == dto.OrderItemId);
+                if (!int.TryParse(userIdValue, out int customerId))
+                {
+                    return Unauthorized(new
+                    {
+                        Message = "Invalid customer login."
+                    });
+                }
 
-            if (alreadyReviewed)
-                return BadRequest("You have already reviewed this purchase.");
+                // 2. Validate product
+                var product = await _context.Products
+                    .FirstOrDefaultAsync(x =>
+                        x.ProductId == dto.ProductId);
 
-            // 5. Create review
-            var review = new ProductReview
-            {
-                ProductId = dto.ProductId,
-                OrderItemId = dto.OrderItemId,
-                CustomerId = customerId,
-                Rating = dto.Rating,
-                ReviewTitle = dto.ReviewTitle,
-                ReviewText = dto.ReviewText,
-                Status = "Pending",
-                CreatedDate = DateTime.UtcNow
-            };
+                if (product == null)
+                {
+                    return NotFound(new
+                    {
+                        Message = "Product not found."
+                    });
+                }
 
-            _context.ProductReviews.Add(review);
-            await _context.SaveChangesAsync();
+                // 3. Find purchased order item
+                // Your OrderItem model has no Order navigation property.
+                var orderItem = await _context.OrderItems
+                    .FirstOrDefaultAsync(x =>
+                        x.OrderItemId == dto.OrderItemId &&
+                        x.ProductId == dto.ProductId);
 
-            // 6. Save uploaded images
-            if (dto.Images != null && dto.Images.Count > 0)
-            {
-                var uploadFolder = Path.Combine(
-                    _environment.WebRootPath ?? "wwwroot",
-                    "uploads",
-                    "reviews");
+                if (orderItem == null)
+                {
+                    return BadRequest(new
+                    {
+                        Message = "Invalid order item."
+                    });
+                }
 
-                Directory.CreateDirectory(uploadFolder);
+                // 4. Check whether order belongs to logged-in customer
+                var order = await _context.Orders
+                    .FirstOrDefaultAsync(x =>
+                        x.OrderId == orderItem.OrderId &&
+                        x.CustomerId == customerId);
 
-                var allowedExtensions = new[] {
-                    ".jpg", ".jpeg", ".png", ".webp"
+                if (order == null)
+                {
+                    return BadRequest(new
+                    {
+                        Message = "You cannot review this product because the order does not belong to you."
+                    });
+                }
+
+                // 5. Validate rating
+                if (dto.Rating < 1 || dto.Rating > 5)
+                {
+                    return BadRequest(new
+                    {
+                        Message = "Rating must be between 1 and 5."
+                    });
+                }
+
+                // 6. Prevent duplicate review
+                bool alreadyReviewed = await _context.ProductReviews
+                    .AnyAsync(x =>
+                        x.OrderItemId == dto.OrderItemId);
+
+                if (alreadyReviewed)
+                {
+                    return BadRequest(new
+                    {
+                        Message = "You have already submitted a review for this product."
+                    });
+                }
+
+                // 7. Validate images before uploading
+                var images = dto.Images ?? new List<IFormFile>();
+
+                if (images.Count > 5)
+                {
+                    return BadRequest(new
+                    {
+                        Message = "Maximum 5 images are allowed."
+                    });
+                }
+
+                string[] allowedExtensions =
+                {
+            ".jpg", ".jpeg", ".png", ".webp"
+        };
+
+                string[] allowedContentTypes =
+                {
+            "image/jpeg",
+            "image/png",
+            "image/webp"
+        };
+
+                foreach (var file in images)
+                {
+                    var extension =
+                        Path.GetExtension(file.FileName).ToLowerInvariant();
+
+                    if (file.Length == 0 ||
+                        file.Length > 5 * 1024 * 1024 ||
+                        !allowedExtensions.Contains(extension) ||
+                        !allowedContentTypes.Contains(
+                            file.ContentType.ToLowerInvariant()))
+                    {
+                        return BadRequest(new
+                        {
+                            Message = "Only JPG, JPEG, PNG and WEBP images up to 5 MB are allowed."
+                        });
+                    }
+                }
+
+                // 8. Create review
+                var review = new ProductReview
+                {
+                    ProductId = dto.ProductId,
+                    OrderItemId = dto.OrderItemId,
+                    CustomerId = customerId,
+                    Rating = dto.Rating,
+                    ReviewTitle = dto.ReviewTitle,
+                    ReviewText = dto.ReviewText,
+                    Status = "Pending",
+                    CreatedDate = DateTime.UtcNow
                 };
 
-                foreach (var image in dto.Images)
+                _context.ProductReviews.Add(review);
+
+                await _context.SaveChangesAsync();
+
+                // 9. Upload images to Azure Blob Storage
+                int displayOrder = 1;
+
+                foreach (var file in images)
                 {
-                    if (image == null || image.Length == 0)
-                        continue;
+                    string blobUrl =
+                        await _blobStorage.UploadReviewImageAsync(file);
 
-                    if (image.Length > 5 * 1024 * 1024)
-                        return BadRequest("Each image must be 5 MB or smaller.");
-
-                    var extension = Path.GetExtension(image.FileName)
-                        .ToLowerInvariant();
-
-                    if (!allowedExtensions.Contains(extension))
-                        return BadRequest("Only JPG, PNG and WEBP images are allowed.");
-
-                    var fileName = $"{Guid.NewGuid()}{extension}";
-                    var filePath = Path.Combine(uploadFolder, fileName);
-
-                    using (var stream = new FileStream(filePath, FileMode.Create))
-                    {
-                        await image.CopyToAsync(stream);
-                    }
+                    uploadedBlobUrls.Add(blobUrl);
 
                     var reviewImage = new ProductReviewImage
                     {
                         ReviewId = review.ReviewId,
-                        ImageUrl = $"/uploads/reviews/{fileName}",
-                        DisplayOrder = 0,
+                        ImageUrl = blobUrl,
+                        DisplayOrder = displayOrder,
                         CreatedDate = DateTime.UtcNow
                     };
 
                     _context.ProductReviewImages.Add(reviewImage);
+
+                    displayOrder++;
                 }
 
+                // 10. Save image URLs in SQL Server
                 await _context.SaveChangesAsync();
-            }
 
-            return Ok(new
+                return Ok(new
+                {
+                    Success = true,
+                    Message = "Review submitted successfully. Waiting for admin approval.",
+                    ReviewId = review.ReviewId,
+                    Images = uploadedBlobUrls
+                });
+            }
+            catch (Exception ex)
             {
-                Message = "Review submitted successfully. Waiting for admin approval.",
-                ReviewId = review.ReviewId,
-                Status = review.Status
-            });
+                // Clean up blobs if upload or database save fails
+                foreach (var blobUrl in uploadedBlobUrls)
+                {
+                    try
+                    {
+                        await _blobStorage.DeleteReviewImageAsync(blobUrl);
+                    }
+                    catch
+                    {
+                        // Log cleanup failure if required
+                    }
+                }
+
+                return StatusCode(500, new
+                {
+                    Success = false,
+                    Message = "Error while submitting review.",
+                    Error = ex.Message,
+                    InnerError = ex.InnerException?.Message
+                });
+            }
         }
+
 
 
         // PUBLIC: Get approved reviews for a product
