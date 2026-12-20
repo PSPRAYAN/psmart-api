@@ -21,7 +21,7 @@ namespace PersonalApp.Controllers
         public async Task<IActionResult> AddAddress(
             CustomerAddress address)
         {
-            address.CreatedDate = DateTime.Now;
+            address.CreatedDate = DateTime.UtcNow;
 
             await _context.CustomerAddress
                 .AddAsync(address);

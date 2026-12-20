@@ -46,7 +46,7 @@ namespace PersonalApp.Controllers
             var order = new Order
             {
                 CustomerId = customerId,
-                OrderDate = DateTime.Now,
+                OrderDate = DateTime.UtcNow,
                 TotalAmount = grandTotal,
                 DeliveryAddress = "",
                 Status = "Placed",
@@ -172,7 +172,7 @@ namespace PersonalApp.Controllers
                 var order = new Order
                 {
                     CustomerId = dto.CustomerId,
-                    OrderDate = DateTime.Now,
+                    OrderDate = DateTime.UtcNow,
                     TotalAmount = grandTotal,
                     DeliveryAddress = dto.DeliveryAddress,
                     Status = "Placed",

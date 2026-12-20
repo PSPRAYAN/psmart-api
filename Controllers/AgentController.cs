@@ -61,7 +61,7 @@ namespace PersonalApp.Controllers
                     "Order Picked Up";
 
                 agentOrder.PickupDate =
-                    DateTime.Now;
+                    DateTime.UtcNow;
             }
 
             await _context.SaveChangesAsync();
@@ -175,7 +175,7 @@ namespace PersonalApp.Controllers
                     "Out For Delivery";
 
                 agentOrder.OutForDeliveryDate =
-                    DateTime.Now;
+                    DateTime.UtcNow;
             }
 
             await _context.SaveChangesAsync();
@@ -207,7 +207,7 @@ namespace PersonalApp.Controllers
                     "Delivered";
 
                 agentOrder.DeliveredDate =
-                    DateTime.Now;
+                    DateTime.UtcNow;
             }
 
             await _context.SaveChangesAsync();
@@ -303,7 +303,7 @@ namespace PersonalApp.Controllers
                 {
                     OrderId = orderId,
                     UserId = userId,
-                    AssignedDate = DateTime.Now,
+                    AssignedDate = DateTime.UtcNow,
                     Status = "Assigned"
                 };
 

@@ -41,7 +41,7 @@ namespace PersonalApp.Controllers
                         CustomerId = dto.CustomerId,
                         ProductId = dto.ProductId,
                         Quantity = dto.Quantity,
-                        CreatedDate = DateTime.Now
+                        CreatedDate = DateTime.UtcNow
                     });
             }
 

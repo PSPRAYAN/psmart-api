@@ -384,7 +384,7 @@ namespace PersonalApp.Controllers
                                     displayOrder++,
 
                                 CreatedDate =
-                                    DateTime.Now
+                                    DateTime.UtcNow
                             });
                     }
                 }
@@ -440,7 +440,7 @@ namespace PersonalApp.Controllers
                     SellerId = dto.SellerId,
                     ProductTypeId = dto.ProductTypeId,
                     Status = "Pending",
-                    CreatedDate = DateTime.Now
+                    CreatedDate = DateTime.UtcNow
                 };
 
                 _context.Products.Add(product);
@@ -497,7 +497,7 @@ namespace PersonalApp.Controllers
                             ProductId = product.ProductId,
                             ImageUrl = blob.Uri.ToString(),
                             DisplayOrder = order++,
-                            CreatedDate = DateTime.Now
+                            CreatedDate = DateTime.UtcNow
                         });
                 }
 
