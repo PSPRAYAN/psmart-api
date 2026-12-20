@@ -33,10 +33,13 @@ JwtBearerDefaults.AuthenticationScheme)
 builder.Services.AddAuthorization();
 builder.Services.AddControllers();
 
+//builder.Services.AddDbContext<AppDbContext>(options =>
+//options.UseSqlServer(
+//builder.Configuration.GetConnectionString
+//("DefaultConnection")));
 builder.Services.AddDbContext<AppDbContext>(options =>
-options.UseSqlServer(
-builder.Configuration.GetConnectionString
-("DefaultConnection")));
+    options.UseNpgsql(
+        builder.Configuration.GetConnectionString("DefaultConnection")));
 Console.WriteLine(builder.Configuration.GetConnectionString
 ("DefaultConnection"));
 
