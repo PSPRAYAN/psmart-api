@@ -16,9 +16,7 @@ namespace PersonalApp.Services
                 ?? throw new InvalidOperationException(
                     "Azure Blob connection string is missing.");
 
-            string containerName =
-                configuration["AzureBlobStorage:ContainerName"]
-                ?? "edizpsprayan";
+            string containerName ="reviews";
 
             var blobServiceClient =
                 new BlobServiceClient(connectionString);
