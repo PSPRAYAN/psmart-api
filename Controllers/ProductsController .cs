@@ -632,10 +632,12 @@ namespace PersonalApp.Controllers
             if (string.IsNullOrWhiteSpace(keyword))
                 return Ok(new List<string>());
 
+            keyword = keyword.Trim();
+
             var suggestions = await _context.Products
                 .Where(x =>
                     x.Status == "Approved" &&
-                    x.ProductName.Contains(keyword))
+                    EF.Functions.ILike(x.ProductName, $"%{keyword}%"))
                 .OrderBy(x => x.ProductName)
                 .Select(x => x.ProductName)
                 .Distinct()
