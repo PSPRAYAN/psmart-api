@@ -18,7 +18,7 @@ namespace PersonalApp.Services
 
             string containerName =
                 configuration["AzureBlobStorage:ContainerName"]
-                ?? "product-reviews";
+                ?? "edizpsprayan";
 
             var blobServiceClient =
                 new BlobServiceClient(connectionString);
