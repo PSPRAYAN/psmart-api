@@ -19,87 +19,11 @@ namespace PersonalApp.Controllers
         [HttpPost("place-order/{customerId}")]
         public async Task<IActionResult> PlaceOrder(int customerId)
         {
-            var cartItems = await _context.Carts
-                .Where(x => x.CustomerId == customerId)
-                .ToListAsync();
-
-            if (!cartItems.Any())
-            {
-                return BadRequest("Cart is Empty");
-            }
-
-            decimal grandTotal = 0;
-
-            foreach (var cart in cartItems)
-            {
-                var product = await _context.Products
-                    .FirstOrDefaultAsync(x =>
-                        x.ProductId == cart.ProductId);
-
-                if (product != null)
-                {
-                    grandTotal +=
-    product.SellingPrice * cart.Quantity;
-                }
-            }
-
-            var order = new Order
-            {
-                CustomerId = customerId,
-                OrderDate = DateTime.UtcNow,
-                TotalAmount = grandTotal,
-                DeliveryAddress = "",
-                Status = "Placed",
-                OrderStatus = "Order Placed"
-            };
-
-            _context.Orders.Add(order);
-
-            await _context.SaveChangesAsync();
-
-            foreach (var cart in cartItems)
-            {
-                var product = await _context.Products
-                    .FirstOrDefaultAsync(x =>
-                        x.ProductId == cart.ProductId);
-
-                if (product != null)
-                {
-                    _context.OrderItems.Add(
-     new OrderItem
-     {
-         OrderId = order.OrderId,
-
-         ProductId = cart.ProductId,
-
-         Quantity = cart.Quantity,
-
-         Price = product.SellingPrice,
-
-         MRP = product.MRP,
-
-         SellingPrice = product.SellingPrice,
-
-         DiscountPercentage =
-             product.DiscountPercentage
-     });
-
-                }
-            }
-
-            _context.Carts.RemoveRange(cartItems);
-
-            await _context.SaveChangesAsync();
-
-            return Ok(new
-            {
-                Success = true,
-                OrderId = order.OrderId,
-                TotalAmount = grandTotal,
-                Message = "Order Placed Successfully"
-            });
+            return await PlaceOrderInternal(
+                customerId,
+                ""
+            );
         }
-        [HttpPut("update-status/{orderId}")]
         public async Task<IActionResult> UpdateOrderStatus(
     int orderId,
     string status)
@@ -137,12 +61,43 @@ namespace PersonalApp.Controllers
         }
         [HttpPost("place-order")]
         public async Task<IActionResult> PlaceOrder(
-           [FromBody] PlaceOrderDto dto)
+            [FromBody] PlaceOrderDto dto)
         {
+            if (dto == null)
+            {
+                return BadRequest(new
+                {
+                    Success = false,
+                    Message = "Invalid order request"
+                });
+            }
+
+            return await PlaceOrderInternal(
+                dto.CustomerId,
+                dto.DeliveryAddress
+            );
+        }
+        private async Task<IActionResult> PlaceOrderInternal(
+    int customerId,
+    string deliveryAddress)
+        {
+            if (customerId <= 0)
+            {
+                return BadRequest(new
+                {
+                    Success = false,
+                    Message = "Invalid customer"
+                });
+            }
+
+            // Use one transaction for stock, order and cart changes.
+            await using var transaction =
+                await _context.Database.BeginTransactionAsync();
+
             try
             {
                 var cartItems = await _context.Carts
-                    .Where(x => x.CustomerId == dto.CustomerId)
+                    .Where(c => c.CustomerId == customerId)
                     .ToListAsync();
 
                 if (!cartItems.Any())
@@ -154,27 +109,102 @@ namespace PersonalApp.Controllers
                     });
                 }
 
+                // Validate all quantities.
+                if (cartItems.Any(c => c.Quantity <= 0))
+                {
+                    return BadRequest(new
+                    {
+                        Success = false,
+                        Message = "Invalid cart quantity"
+                    });
+                }
+
+                // Combine quantities if a product appears more than once.
+                var requestedItems = cartItems
+                    .GroupBy(c => c.ProductId)
+                    .Select(g => new
+                    {
+                        ProductId = g.Key,
+                        Quantity = g.Sum(c => c.Quantity)
+                    })
+                    .OrderBy(x => x.ProductId)
+                    .ToList();
+
+                var productIds = requestedItems
+                    .Select(x => x.ProductId)
+                    .ToList();
+
+                // Read current database product information.
+                var products = await _context.Products
+                    .AsNoTracking()
+                    .Where(p => productIds.Contains(p.ProductId))
+                    .ToListAsync();
+
+                if (products.Count != requestedItems.Count)
+                {
+                    return BadRequest(new
+                    {
+                        Success = false,
+                        Message = "One or more products are unavailable"
+                    });
+                }
+
+                var productMap = products.ToDictionary(p => p.ProductId);
+
                 decimal grandTotal = 0;
 
-                foreach (var cart in cartItems)
+                foreach (var item in requestedItems)
                 {
-                    var product = await _context.Products
-                        .FirstOrDefaultAsync(x =>
-                            x.ProductId == cart.ProductId);
+                    var product = productMap[item.ProductId];
 
-                    if (product != null)
+                    if (product.Quantity < item.Quantity)
                     {
-                        grandTotal +=
-                            product.SellingPrice * cart.Quantity;
+                        return BadRequest(new
+                        {
+                            Success = false,
+                            Message =
+                                $"Only {product.Quantity} items available for " +
+                                product.ProductName
+                        });
+                    }
+
+                    grandTotal += product.SellingPrice * item.Quantity;
+                }
+
+                // Atomically reduce stock only if sufficient quantity remains.
+                foreach (var item in requestedItems)
+                {
+                    int updatedRows = await _context.Products
+                        .Where(p =>
+                            p.ProductId == item.ProductId &&
+                            p.Quantity >= item.Quantity)
+                        .ExecuteUpdateAsync(setters => setters
+                            .SetProperty(
+                                p => p.Quantity,
+                                p => p.Quantity - item.Quantity
+                            ));
+
+                    if (updatedRows != 1)
+                    {
+                        await transaction.RollbackAsync();
+
+                        return BadRequest(new
+                        {
+                            Success = false,
+                            Message =
+                                "Stock changed while placing your order. " +
+                                "Please review your cart."
+                        });
                     }
                 }
 
+                // Create order.
                 var order = new Order
                 {
-                    CustomerId = dto.CustomerId,
+                    CustomerId = customerId,
                     OrderDate = DateTime.UtcNow,
                     TotalAmount = grandTotal,
-                    DeliveryAddress = dto.DeliveryAddress,
+                    DeliveryAddress = deliveryAddress ?? "",
                     Status = "Placed",
                     OrderStatus = "Order Placed"
                 };
@@ -183,62 +213,55 @@ namespace PersonalApp.Controllers
 
                 await _context.SaveChangesAsync();
 
-                foreach (var cart in cartItems)
+                // Create order items with pricing snapshots.
+                foreach (var item in requestedItems)
                 {
-                    var product = await _context.Products
-                        .FirstOrDefaultAsync(x =>
-                            x.ProductId == cart.ProductId);
+                    var product = productMap[item.ProductId];
 
-                    if (product != null)
+                    _context.OrderItems.Add(new OrderItem
                     {
-                        _context.OrderItems.Add(
-    new OrderItem
-    {
-        OrderId = order.OrderId,
-
-        ProductId = cart.ProductId,
-
-        Quantity = cart.Quantity,
-
-        Price = product.SellingPrice,
-
-        MRP = product.MRP,
-
-        SellingPrice = product.SellingPrice,
-
-        DiscountPercentage =
-            product.DiscountPercentage
-    });
-
-                    }
+                        OrderId = order.OrderId,
+                        ProductId = item.ProductId,
+                        Quantity = item.Quantity,
+                        Price = product.SellingPrice,
+                        MRP = product.MRP,
+                        SellingPrice = product.SellingPrice,
+                        DiscountPercentage = product.DiscountPercentage
+                    });
                 }
 
-                await _context.SaveChangesAsync();
-
+                // Clear purchased cart items.
                 _context.Carts.RemoveRange(cartItems);
 
                 await _context.SaveChangesAsync();
+
+                // Confirm every operation together.
+                await transaction.CommitAsync();
 
                 return Ok(new
                 {
                     Success = true,
                     OrderId = order.OrderId,
                     TotalAmount = grandTotal,
-                    DeliveryAddress = dto.DeliveryAddress,
+                    DeliveryAddress = order.DeliveryAddress,
                     Message = "Order Placed Successfully"
                 });
             }
             catch (Exception ex)
             {
-                return BadRequest(new
+                await transaction.RollbackAsync();
+
+                Console.WriteLine(
+                    "PlaceOrder Error: " + ex.Message
+                );
+
+                return StatusCode(500, new
                 {
                     Success = false,
-                    Message = ex.Message,
-                    InnerException = ex.InnerException?.Message
+                    Message = "Unable to place order. Please try again."
                 });
             }
         }
-
         [HttpGet("details/{customerId}")]
         public async Task<IActionResult> GetOrderDetails(
             int customerId)
