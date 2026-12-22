@@ -17,22 +17,40 @@ namespace PersonalApp.Controllers
             _context = context;
         }
 
+
         [HttpPost]
         public async Task<IActionResult> AddAddress(
             CustomerAddress address)
         {
+            var existingAddresses = await _context.CustomerAddress
+                .Where(x => x.CustomerId == address.CustomerId)
+                .ToListAsync();
+
+            if (existingAddresses.Count == 0)
+            {
+                address.IsDefault = true;
+            }
+
+            if (address.IsDefault)
+            {
+                foreach (var existing in existingAddresses)
+                {
+                    existing.IsDefault = false;
+                }
+            }
+
             address.CreatedDate = DateTime.UtcNow;
 
-            await _context.CustomerAddress
-                .AddAsync(address);
-
+            await _context.CustomerAddress.AddAsync(address);
             await _context.SaveChangesAsync();
 
             return Ok(new
             {
-                Message = "Address Added Successfully"
+                Message = "Address Added Successfully",
+                AddressId = address.AddressId
             });
         }
+
         [HttpGet("pincode/{pin}")]
         public async Task<IActionResult> GetPincode(
     string pin)
@@ -162,5 +180,35 @@ namespace PersonalApp.Controllers
 
             return Ok(address);
         }
+
+        [HttpPut("set-default/{customerId}/{addressId}")]
+        public async Task<IActionResult> SetDefaultAddress(
+            int customerId,
+            int addressId)
+        {
+            var addresses = await _context.CustomerAddress
+                .Where(x => x.CustomerId == customerId)
+                .ToListAsync();
+
+            var selectedAddress = addresses
+                .FirstOrDefault(x => x.AddressId == addressId);
+
+            if (selectedAddress == null)
+                return NotFound("Address not found.");
+
+            foreach (var address in addresses)
+            {
+                address.IsDefault =
+                    address.AddressId == addressId;
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                Message = "Default address updated successfully"
+            });
+        }
+
     }
 }
