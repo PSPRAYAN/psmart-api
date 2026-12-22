@@ -343,7 +343,7 @@ public async Task<IActionResult> UpdateOrderStatus(
                     order.Status,
                     order.OrderStatus,
                     order.DeliveryAddress,
-
+                    order.DeliveredDate,
                     MRPAmount = totalMRP,
 
                     TotalSaved = totalSaved,
