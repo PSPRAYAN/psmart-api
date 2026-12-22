@@ -24,6 +24,7 @@ namespace PersonalApp.Controllers
                 ""
             );
         }
+        [HttpPut("update-status/{orderId}")]
         public async Task<IActionResult> UpdateOrderStatus(
     int orderId,
     string status)

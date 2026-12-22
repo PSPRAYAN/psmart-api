@@ -55,6 +55,8 @@ namespace PersonalApp.DAL
             set;
         }
 
+        public DbSet<OutOfStockAttempt> OutOfStockAttempts
+        { get; set; }
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {
