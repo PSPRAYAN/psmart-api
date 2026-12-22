@@ -195,6 +195,7 @@ namespace PersonalApp.Controllers
 
             order.OrderStatus =
                 "Delivered";
+            order.DeliveredDate=DateTime.UtcNow;
 
             var agentOrder =
                 await _context.AgentOrder
