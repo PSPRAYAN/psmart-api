@@ -1,5 +1,6 @@
 ﻿
 using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
 
 namespace PersonalApp.Model
 {
@@ -20,6 +21,7 @@ namespace PersonalApp.Model
 
         public decimal ReturnAmount { get; set; }
 
+        [JsonIgnore]
         public ReturnOrder? ReturnOrder { get; set; }
     }
 }
