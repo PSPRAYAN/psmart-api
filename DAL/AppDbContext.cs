@@ -54,7 +54,9 @@ namespace PersonalApp.DAL
             get;
             set;
         }
+        public DbSet<ReturnOrder> ReturnOrders { get; set; }
 
+        public DbSet<ReturnOrderItem> ReturnOrderItems { get; set; }
         public DbSet<OutOfStockAttempt> OutOfStockAttempts
         { get; set; }
         protected override void OnModelCreating(
@@ -138,6 +140,16 @@ namespace PersonalApp.DAL
 
             modelBuilder.Entity<SellerReviewReply>()
                 .ToTable("SellerReviewReplies", "public");
+            modelBuilder.Entity<ReturnOrder>()
+    .ToTable("ReturnOrders");
+
+            modelBuilder.Entity<ReturnOrderItem>()
+                .ToTable("ReturnOrderItems");
+            modelBuilder.Entity<ReturnOrder>()
+    .HasMany(x => x.Items)
+    .WithOne(x => x.ReturnOrder)
+    .HasForeignKey(x => x.ReturnOrderId)
+    .OnDelete(DeleteBehavior.Cascade);
         }
     }
 }

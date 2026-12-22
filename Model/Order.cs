@@ -8,6 +8,8 @@
 
         public DateTime OrderDate { get; set; }
 
+        public DateTime? DeliveredDate { get; set; }
+
         public decimal TotalAmount { get; set; }
 
         public string? DeliveryAddress { get; set; }

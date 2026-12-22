@@ -24,30 +24,41 @@ namespace PersonalApp.Controllers
                 ""
             );
         }
-        [HttpPut("update-status/{orderId}")]
-        public async Task<IActionResult> UpdateOrderStatus(
+      
+[HttpPut("update-status/{orderId}")]
+public async Task<IActionResult> UpdateOrderStatus(
     int orderId,
-    string status)
-        {
-            var order =
-                await _context.Orders
-                .FirstOrDefaultAsync(
-                    x => x.OrderId == orderId);
+    [FromQuery] string status)
+{
+    if (string.IsNullOrWhiteSpace(status))
+        return BadRequest("Status is required.");
 
-            if (order == null)
-            {
-                return NotFound();
-            }
+    var order = await _context.Orders
+        .FirstOrDefaultAsync(x => x.OrderId == orderId);
 
-            order.OrderStatus = status;
+    if (order == null)
+        return NotFound("Order not found.");
 
-            await _context.SaveChangesAsync();
+    order.OrderStatus = status;
 
-            return Ok(new
-            {
-                Message = "Order Status Updated"
-            });
-        }
+    if (status.Contains(
+        "Delivered",
+        StringComparison.OrdinalIgnoreCase))
+    {
+        order.DeliveredDate ??= DateTime.UtcNow;
+    }
+
+    await _context.SaveChangesAsync();
+
+    return Ok(new
+    {
+        Message = "Order status updated successfully",
+        order.OrderId,
+        order.OrderStatus,
+        order.DeliveredDate
+    });
+}
+
 
         [HttpGet("customer/{customerId}")]
         public async Task<IActionResult> GetOrders(
