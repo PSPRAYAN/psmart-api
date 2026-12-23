@@ -1,19 +1,17 @@
 ﻿using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.IdentityModel.Tokens;
 
 using PersonalApp.DAL;
 using PersonalApp.Model;
+using PersonalApp.Services;
 
 using System.IdentityModel.Tokens.Jwt;
 using System.Security.Claims;
 using System.Text;
 using System.Text.RegularExpressions;
-
-using Microsoft.IdentityModel.Tokens;
-
-using Twilio;
-using Twilio.Rest.Verify.V2.Service;
+using System.Security.Cryptography;
 
 namespace PersonalApp.Controllers
 {
@@ -23,18 +21,20 @@ namespace PersonalApp.Controllers
     {
         private readonly AppDbContext _context;
         private readonly IConfiguration _configuration;
+        private readonly ISmsService _smsService;
 
         public AuthController(
             AppDbContext context,
-            IConfiguration configuration)
+            IConfiguration configuration,
+            ISmsService smsService)
         {
             _context = context;
             _configuration = configuration;
+            _smsService = smsService;
         }
 
         // =============================================
         // 1. SIGNUP
-        // Username and Mobile are mandatory
         // =============================================
 
         [AllowAnonymous]
@@ -71,9 +71,9 @@ namespace PersonalApp.Controllers
                 });
             }
 
-            // Check duplicate username
             bool usernameExists = await _context.Users
-                .AnyAsync(x => x.UserName == user.UserName.Trim());
+                .AnyAsync(x =>
+                    x.UserName == user.UserName.Trim());
 
             if (usernameExists)
             {
@@ -84,16 +84,14 @@ namespace PersonalApp.Controllers
                 });
             }
 
-            // Check duplicate mobile number
             string fullMobile = "+91" + mobile;
 
             bool mobileExists = await _context.Users
-    .AnyAsync(x =>
-        (x.Mobile == mobile ||
-         x.Mobile == fullMobile ||
-         x.Mobile == "91" + mobile)
-        && x.Role == user.Role);
-
+                .AnyAsync(x =>
+                    (x.Mobile == mobile ||
+                     x.Mobile == fullMobile ||
+                     x.Mobile == "91" + mobile)
+                    && x.Role == user.Role);
 
             if (mobileExists)
             {
@@ -127,9 +125,7 @@ namespace PersonalApp.Controllers
         }
 
         // =============================================
-        // 2. LOGIN USING MOBILE NUMBER
-        // No password required
-        // Sends SMS OTP
+        // 2. LOGIN / SEND OTP
         // =============================================
 
         [AllowAnonymous]
@@ -159,18 +155,27 @@ namespace PersonalApp.Controllers
                 });
             }
 
+            if (string.IsNullOrWhiteSpace(request.Role))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Role is required."
+                });
+            }
+
             string fullMobile = "+91" + mobile;
 
-            // Verify registered mobile number
+            // Find registered user
             var user = await _context.Users
                 .AsNoTracking()
                 .FirstOrDefaultAsync(x =>
-                    x.Mobile == mobile ||
-                    x.Mobile == fullMobile ||
-                    x.Mobile == "91" + mobile);
+                    (x.Mobile == mobile ||
+                     x.Mobile == fullMobile ||
+                     x.Mobile == "91" + mobile)
+                    && x.Role == request.Role);
 
-            // Same response for registered and unregistered
-            // numbers to avoid user enumeration.
+            // Avoid revealing registration status
             if (user == null)
             {
                 return Ok(new
@@ -179,18 +184,11 @@ namespace PersonalApp.Controllers
                     message = "If registered, an OTP will be sent."
                 });
             }
-            string? accountSid =
-                _configuration["Twilio:AccountSid"];
 
-            string? authToken =
-                _configuration["Twilio:AuthToken"];
+            string? hashKey =
+                _configuration["Otp:HashKey"];
 
-            string? serviceSid =
-                _configuration["Twilio:VerifyServiceSid"];
-
-            if (string.IsNullOrWhiteSpace(accountSid) ||
-                string.IsNullOrWhiteSpace(authToken) ||
-                string.IsNullOrWhiteSpace(serviceSid))
+            if (string.IsNullOrWhiteSpace(hashKey))
             {
                 return StatusCode(503, new
                 {
@@ -199,40 +197,77 @@ namespace PersonalApp.Controllers
                 });
             }
 
+            // Generate four-digit OTP
+            string otp = OtpHelper.GenerateOtp();
+
+            // Invalidate previous OTPs
+            var previousOtps = await _context.OtpVerifications
+                .Where(x =>
+                    x.MobileNumber == mobile &&
+                    x.Role == user.Role &&
+                    !x.IsVerified)
+                .ToListAsync();
+
+            foreach (var oldOtp in previousOtps)
+            {
+                oldOtp.ExpiryTime = DateTime.UtcNow;
+            }
+
+            // Create OTP record
+            var otpRecord = new OtpVerification
+            {
+                MobileNumber = mobile,
+                Role = user.Role,
+
+                OtpHash = OtpHelper.GenerateHash(
+                    otp,
+                    mobile,
+                    user.Role,
+                    hashKey),
+
+                ExpiryTime = DateTime.UtcNow.AddMinutes(5),
+
+                Attempts = 0,
+                IsVerified = false,
+                CreatedDate = DateTime.UtcNow
+            };
+
+            _context.OtpVerifications.Add(otpRecord);
+
+            await _context.SaveChangesAsync();
+
+            // Send OTP through 2Factor
+            bool smsSent;
+
             try
             {
-                TwilioClient.Init(accountSid, authToken);
-
-                var verification =
-                    await VerificationResource.CreateAsync(
-                        to: fullMobile,
-                        channel: "sms",
-                        pathServiceSid: serviceSid
-                    );
-
-                if (verification.Status == "pending")
-                {
-                    return Ok(new
-                    {
-                        success = true,
-                        message = "If registered, an OTP will be sent."
-                    });
-                }
-
-                return StatusCode(502, new
-                {
-                    success = false,
-                    message = "Unable to initiate OTP."
-                });
+                smsSent = await _smsService.SendOtpAsync(
+                    mobile,
+                    otp);
             }
-            catch (Twilio.Exceptions.ApiException)
+            catch (HttpRequestException)
             {
+                smsSent = false;
+            }
+
+            if (!smsSent)
+            {
+                otpRecord.ExpiryTime = DateTime.UtcNow;
+
+                await _context.SaveChangesAsync();
+
                 return StatusCode(502, new
                 {
                     success = false,
-                    message = "Unable to send OTP."
+                    message = "Unable to send OTP. Please try again."
                 });
             }
+
+            return Ok(new
+            {
+                success = true,
+                message = "If registered, an OTP will be sent."
+            });
         }
 
         // =============================================
@@ -267,25 +302,34 @@ namespace PersonalApp.Controllers
 
             string otp = request.Otp?.Trim() ?? "";
 
-            if (!Regex.IsMatch(otp, @"^[0-9]{4,10}$"))
+            if (!Regex.IsMatch(otp, @"^[0-9]{4}$"))
             {
                 return BadRequest(new
                 {
                     success = false,
-                    message = "Invalid OTP."
+                    message = "Enter a valid 4-digit OTP."
+                });
+            }
+
+            if (string.IsNullOrWhiteSpace(request.Role))
+            {
+                return BadRequest(new
+                {
+                    success = false,
+                    message = "Role is required."
                 });
             }
 
             string fullMobile = "+91" + mobile;
 
-            // Get existing registered user
+            // Find registered user
             var user = await _context.Users
-         .AsNoTracking()
-         .FirstOrDefaultAsync(x =>
-             (x.Mobile == mobile ||
-              x.Mobile == fullMobile ||
-              x.Mobile == "91" + mobile)
-             && x.Role == request.Role);
+                .AsNoTracking()
+                .FirstOrDefaultAsync(x =>
+                    (x.Mobile == mobile ||
+                     x.Mobile == fullMobile ||
+                     x.Mobile == "91" + mobile)
+                    && x.Role == request.Role);
 
             if (user == null)
             {
@@ -296,19 +340,10 @@ namespace PersonalApp.Controllers
                 });
             }
 
-            // Read Twilio configuration
-            string? accountSid =
-                  _configuration["Twilio:AccountSid"];
+            string? hashKey =
+                _configuration["Otp:HashKey"];
 
-            string? authToken =
-                _configuration["Twilio:AuthToken"];
-
-            string? serviceSid =
-                _configuration["Twilio:VerifyServiceSid"];
-
-            if (string.IsNullOrWhiteSpace(accountSid) ||
-                string.IsNullOrWhiteSpace(authToken) ||
-                string.IsNullOrWhiteSpace(serviceSid))
+            if (string.IsNullOrWhiteSpace(hashKey))
             {
                 return StatusCode(503, new
                 {
@@ -317,41 +352,16 @@ namespace PersonalApp.Controllers
                 });
             }
 
-            try
-            {
-                TwilioClient.Init(accountSid, authToken);
+            // Get latest active OTP
+            var otpRecord = await _context.OtpVerifications
+                .Where(x =>
+                    x.MobileNumber == mobile &&
+                    x.Role == user.Role &&
+                    !x.IsVerified)
+                .OrderByDescending(x => x.CreatedDate)
+                .FirstOrDefaultAsync();
 
-                // Verify OTP using Twilio
-                var verificationCheck =
-                    await VerificationCheckResource.CreateAsync(
-                        to: fullMobile,
-                        code: otp,
-                        pathServiceSid: serviceSid
-                    );
-
-                if (verificationCheck.Status != "approved")
-                {
-                    return Unauthorized(new
-                    {
-                        success = false,
-                        message = "Invalid or expired OTP."
-                    });
-                }
-
-                // Generate existing JWT token
-                string token = GenerateJwtToken(user);
-
-                // Preserve existing LoginResponse structure
-                return Ok(new LoginResponse
-                {
-                    Token = token,
-                    UserId = user.UserId,
-                    UserName = user.UserName,
-                    Mobile = user.Mobile,
-                    Role = user.Role
-                });
-            }
-            catch (Twilio.Exceptions.ApiException)
+            if (otpRecord == null)
             {
                 return Unauthorized(new
                 {
@@ -359,11 +369,73 @@ namespace PersonalApp.Controllers
                     message = "Invalid or expired OTP."
                 });
             }
+
+            // Check expiry
+            if (otpRecord.ExpiryTime <= DateTime.UtcNow)
+            {
+                return Unauthorized(new
+                {
+                    success = false,
+                    message = "OTP expired. Please request a new OTP."
+                });
+            }
+
+            // Maximum five attempts
+            if (otpRecord.Attempts >= 5)
+            {
+                return Unauthorized(new
+                {
+                    success = false,
+                    message = "Maximum OTP attempts exceeded."
+                });
+            }
+
+            // Generate entered OTP hash
+            string enteredHash = OtpHelper.GenerateHash(
+                otp,
+                mobile,
+                user.Role,
+                hashKey);
+
+            bool isValid =
+                CryptographicOperations.FixedTimeEquals(
+                    Convert.FromHexString(enteredHash),
+                    Convert.FromHexString(otpRecord.OtpHash));
+
+            if (!isValid)
+            {
+                otpRecord.Attempts++;
+
+                await _context.SaveChangesAsync();
+
+                return Unauthorized(new
+                {
+                    success = false,
+                    message = "Invalid or expired OTP."
+                });
+            }
+
+            // Mark OTP as verified
+            otpRecord.IsVerified = true;
+
+            await _context.SaveChangesAsync();
+
+            // Generate existing JWT
+            string token = GenerateJwtToken(user);
+
+            // Preserve existing LoginResponse
+            return Ok(new LoginResponse
+            {
+                Token = token,
+                UserId = user.UserId,
+                UserName = user.UserName,
+                Mobile = user.Mobile,
+                Role = user.Role
+            });
         }
 
         // =============================================
-        // 4. EXISTING JWT GENERATION LOGIC
-        // Moved into reusable method
+        // 4. EXISTING JWT GENERATION
         // =============================================
 
         private string GenerateJwtToken(User user)
@@ -405,7 +477,6 @@ namespace PersonalApp.Controllers
 
         // =============================================
         // 5. MOBILE NUMBER NORMALIZATION
-        // Supports Indian mobile numbers
         // =============================================
 
         private static string? NormalizeMobile(
@@ -449,7 +520,9 @@ namespace PersonalApp.Controllers
     {
         public string MobileNumber { get; set; }
             = string.Empty;
-        public string Role { get; set; } = string.Empty;
+
+        public string Role { get; set; }
+            = string.Empty;
     }
 
     public class MobileOtpVerifyRequest
@@ -459,6 +532,8 @@ namespace PersonalApp.Controllers
 
         public string Otp { get; set; }
             = string.Empty;
-        public string Role { get; set; } = string.Empty;
+
+        public string Role { get; set; }
+            = string.Empty;
     }
 }

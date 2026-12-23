@@ -59,6 +59,12 @@ namespace PersonalApp.DAL
         public DbSet<ReturnOrderItem> ReturnOrderItems { get; set; }
         public DbSet<OutOfStockAttempt> OutOfStockAttempts
         { get; set; }
+        public DbSet<OtpVerification> OtpVerifications
+        {
+            get;
+            set;
+        }
+
         protected override void OnModelCreating(
             ModelBuilder modelBuilder)
         {

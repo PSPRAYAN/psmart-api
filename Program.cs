@@ -4,6 +4,8 @@ using Microsoft.AspNetCore.Authentication.JwtBearer;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using PersonalApp.Services;
+using PersonalApp.Model;
+
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -51,7 +53,12 @@ builder.Services.AddAuthentication(
                         Encoding.UTF8.GetBytes(jwtKey))
             };
     });
+builder.Services.Configure<TwoFactorSettings>(
+    builder.Configuration.GetSection("TwoFactor"));
 
+builder.Services.AddHttpClient<
+    ISmsService,
+    TwoFactorSmsService>();
 builder.Services.AddAuthorization();
 
 builder.Services.AddAuthorization();
