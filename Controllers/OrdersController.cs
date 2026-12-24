@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using PersonalApp.DAL;
 using PersonalApp.Model;
+using PersonalApp.Services;
 
 namespace PersonalApp.Controllers
 {
@@ -10,10 +11,11 @@ namespace PersonalApp.Controllers
     public class OrdersController : ControllerBase
     {
         private readonly AppDbContext _context;
-
-        public OrdersController(AppDbContext context)
+        private readonly ISmsService _smsService;
+        public OrdersController(AppDbContext context, ISmsService smsService)
         {
             _context = context;
+            _smsService = smsService;
         }
 
         [HttpPost("place-order/{customerId}")]
@@ -24,40 +26,50 @@ namespace PersonalApp.Controllers
                 ""
             );
         }
-      
-[HttpPut("update-status/{orderId}")]
-public async Task<IActionResult> UpdateOrderStatus(
-    int orderId,
-    [FromQuery] string status)
-{
-    if (string.IsNullOrWhiteSpace(status))
-        return BadRequest("Status is required.");
 
-    var order = await _context.Orders
-        .FirstOrDefaultAsync(x => x.OrderId == orderId);
+        [HttpPut("update-status/{orderId}")]
+        public async Task<IActionResult> UpdateOrderStatus(
+            int orderId,
+            [FromQuery] string status)
+        {
+            if (string.IsNullOrWhiteSpace(status))
+                return BadRequest("Status is required.");
 
-    if (order == null)
-        return NotFound("Order not found.");
+            string cleanedStatus = status.Trim();
 
-    order.OrderStatus = status;
+            var order = await _context.Orders
+                .FirstOrDefaultAsync(x => x.OrderId == orderId);
 
-    if (status.Contains(
-        "Delivered",
-        StringComparison.OrdinalIgnoreCase))
-    {
-        order.DeliveredDate ??= DateTime.UtcNow;
-    }
+            if (order == null)
+                return NotFound("Order not found.");
 
-    await _context.SaveChangesAsync();
+            order.OrderStatus = cleanedStatus;
 
-    return Ok(new
-    {
-        Message = "Order status updated successfully",
-        order.OrderId,
-        order.OrderStatus,
-        order.DeliveredDate
-    });
-}
+            if (cleanedStatus.Contains(
+                "Delivered",
+                StringComparison.OrdinalIgnoreCase))
+            {
+                order.DeliveredDate ??= DateTime.UtcNow;
+            }
+
+            await _context.SaveChangesAsync();
+
+            // Best-effort transaction SMS after DB save
+            await TrySendOrderSmsAsync(
+                order.CustomerId,
+                order.OrderId,
+                order.OrderStatus,
+                order.TotalAmount);
+
+            return Ok(new
+            {
+                Message = "Order status updated successfully",
+                order.OrderId,
+                order.OrderStatus,
+                order.DeliveredDate
+            });
+        }
+
 
 
         [HttpGet("customer/{customerId}")]
@@ -90,8 +102,8 @@ public async Task<IActionResult> UpdateOrderStatus(
             );
         }
         private async Task<IActionResult> PlaceOrderInternal(
-    int customerId,
-    string deliveryAddress)
+            int customerId,
+            string deliveryAddress)
         {
             if (customerId <= 0)
             {
@@ -105,6 +117,10 @@ public async Task<IActionResult> UpdateOrderStatus(
             // Use one transaction for stock, order and cart changes.
             await using var transaction =
                 await _context.Database.BeginTransactionAsync();
+
+            Order order;
+            decimal grandTotal = 0;
+            bool isCommitted = false;
 
             try
             {
@@ -163,8 +179,6 @@ public async Task<IActionResult> UpdateOrderStatus(
 
                 var productMap = products.ToDictionary(p => p.ProductId);
 
-                decimal grandTotal = 0;
-
                 foreach (var item in requestedItems)
                 {
                     var product = productMap[item.ProductId];
@@ -211,7 +225,7 @@ public async Task<IActionResult> UpdateOrderStatus(
                 }
 
                 // Create order.
-                var order = new Order
+                order = new Order
                 {
                     CustomerId = customerId,
                     OrderDate = DateTime.UtcNow,
@@ -249,19 +263,14 @@ public async Task<IActionResult> UpdateOrderStatus(
 
                 // Confirm every operation together.
                 await transaction.CommitAsync();
-
-                return Ok(new
-                {
-                    Success = true,
-                    OrderId = order.OrderId,
-                    TotalAmount = grandTotal,
-                    DeliveryAddress = order.DeliveryAddress,
-                    Message = "Order Placed Successfully"
-                });
+                isCommitted = true;
             }
             catch (Exception ex)
             {
-                await transaction.RollbackAsync();
+                if (!isCommitted)
+                {
+                    await transaction.RollbackAsync();
+                }
 
                 Console.WriteLine(
                     "PlaceOrder Error: " + ex.Message
@@ -273,7 +282,53 @@ public async Task<IActionResult> UpdateOrderStatus(
                     Message = "Unable to place order. Please try again."
                 });
             }
+
+            // Best-effort transaction SMS strictly after commit
+            await TrySendOrderSmsAsync(
+                customerId,
+                order.OrderId,
+                order.OrderStatus,
+                grandTotal);
+
+            return Ok(new
+            {
+                Success = true,
+                OrderId = order.OrderId,
+                TotalAmount = grandTotal,
+                DeliveryAddress = order.DeliveryAddress,
+                Message = "Order Placed Successfully"
+            });
         }
+
+        private async Task TrySendOrderSmsAsync(
+     int customerId,
+     int orderId,
+     string status,
+     decimal? amount = null)
+        {
+            try
+            {
+                var customerMobile = await _context.Users
+                    .AsNoTracking()
+                    .Where(u => u.UserId == customerId)
+                    .Select(u => u.Mobile)
+                    .FirstOrDefaultAsync();
+
+                if (!string.IsNullOrWhiteSpace(customerMobile))
+                {
+                    await _smsService.SendOrderSmsAsync(
+                        customerMobile,
+                        orderId,
+                        status,
+                        amount);
+                }
+            }
+            catch (Exception ex)
+            {
+                Console.WriteLine($"Order SMS Error (OrderId={orderId}): {ex.Message}");
+            }
+        }
+
         [HttpGet("details/{customerId}")]
         public async Task<IActionResult> GetOrderDetails(
             int customerId)

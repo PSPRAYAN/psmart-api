@@ -10,5 +10,9 @@
 
         public string TemplateName { get; set; }
             = "PSPrayan";
+        public string SenderId { get; set; } = string.Empty;
+        public string OrderPlacedTemplate { get; set; } = string.Empty;
+        public string OrderStatusTemplate { get; set; } = string.Empty;
+        public bool EnableOrderSms { get; set; } = false;
     }
 }
