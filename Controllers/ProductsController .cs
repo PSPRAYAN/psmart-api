@@ -34,11 +34,23 @@ namespace PersonalApp.Controllers
 
         [HttpGet]
         public async Task<IActionResult> GetProducts(
-    int page = 1,
-    int pageSize = 10)
+         int page = 1,
+         int pageSize = 12,
+         int? productTypeId = null,
+         string? status = null)
         {
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
+
             var query = _context.Products
-                .Include(x => x.ProductImages);
+                .Include(x => x.ProductImages)
+                .AsQueryable();
+
+            if (productTypeId.HasValue && productTypeId.Value > 0)
+                query = query.Where(x => x.ProductTypeId == productTypeId.Value);
+
+            if (!string.IsNullOrWhiteSpace(status) && status != "All")
+                query = query.Where(x => x.Status == status);
 
             var totalRecords = await query.CountAsync();
 
@@ -51,9 +63,12 @@ namespace PersonalApp.Controllers
             return Ok(new
             {
                 Data = products,
-                TotalRecords = totalRecords
+                TotalRecords = totalRecords,
+                Page = page,
+                PageSize = pageSize
             });
         }
+
 
         [HttpGet("approved/seller/{sellerId}")]
         public async Task<IActionResult> GetApprovedOrdersBySeller(
