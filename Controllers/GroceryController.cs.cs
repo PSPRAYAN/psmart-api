@@ -137,39 +137,41 @@ int pageSize = 20)
         }
         [HttpGet("products")]
         public async Task<IActionResult> GetProducts(
-    int productTypeId,
-    int page = 1,
-    int pageSize = 20)
+   int page = 1,
+   int pageSize = 12,
+   int? productTypeId = null,
+   string? status = null)
+
         {
-            var products = await _context.Products
+            page = Math.Max(1, page);
+            pageSize = Math.Clamp(pageSize, 1, 100);
+
+            var query = _context.Products
                 .Include(x => x.ProductImages)
-                .Where(x =>
-                    x.ProductTypeId == productTypeId &&
-                    x.Status == "Approved")
-                .OrderByDescending(x => x.CreatedDate)
+                .AsQueryable();
+
+            if (productTypeId.HasValue && productTypeId.Value > 0)
+                query = query.Where(x => x.ProductTypeId == productTypeId.Value);
+
+            if (!string.IsNullOrWhiteSpace(status) && status != "All")
+                query = query.Where(x => x.Status == status);
+
+            var totalRecords = await query.CountAsync();
+
+            var products = await query
+                .OrderByDescending(x => x.ProductId)
                 .Skip((page - 1) * pageSize)
                 .Take(pageSize)
-                .Select(x => new
-                {
-                    x.ProductId,
-
-                    x.ProductName,
-
-                    x.MRP,
-
-                    x.SellingPrice,
-
-                    x.DiscountPercentage,
-
-                    x.Quantity,
-
-                    ImageUrl = x.ProductImages
-                        .Select(i => i.ImageUrl)
-                        .FirstOrDefault()
-                })
                 .ToListAsync();
 
-            return Ok(products);
+            return Ok(new
+            {
+                Data = products,
+                TotalRecords = totalRecords,
+                Page = page,
+                PageSize = pageSize
+            });
         }
+
     }
 }
