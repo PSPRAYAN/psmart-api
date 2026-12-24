@@ -132,7 +132,7 @@ namespace PersonalApp.Controllers
         [HttpPost("login")]
         [HttpPost("send-otp")]
         public async Task<IActionResult> Login(
-            [FromBody] MobileLoginRequest request)
+      [FromBody] MobileLoginRequest request)
         {
             if (request == null)
             {
@@ -143,8 +143,7 @@ namespace PersonalApp.Controllers
                 });
             }
 
-            string? mobile = NormalizeMobile(
-                request.MobileNumber);
+            string? mobile = NormalizeMobile(request.MobileNumber);
 
             if (mobile == null)
             {
@@ -185,8 +184,7 @@ namespace PersonalApp.Controllers
                 });
             }
 
-            string? hashKey =
-                _configuration["Otp:HashKey"];
+            string? hashKey = _configuration["Otp:HashKey"];
 
             if (string.IsNullOrWhiteSpace(hashKey))
             {
@@ -196,6 +194,8 @@ namespace PersonalApp.Controllers
                     message = "OTP service is not configured."
                 });
             }
+
+            bool allowManualFallback = _configuration.GetValue<bool>("Otp:AllowManualFallback");
 
             // Generate four-digit OTP
             string otp = OtpHelper.GenerateOtp();
@@ -218,22 +218,19 @@ namespace PersonalApp.Controllers
             {
                 MobileNumber = mobile,
                 Role = user.Role,
-
+                OtpCode = allowManualFallback ? otp : null,
                 OtpHash = OtpHelper.GenerateHash(
                     otp,
                     mobile,
                     user.Role,
                     hashKey),
-
                 ExpiryTime = DateTime.UtcNow.AddMinutes(5),
-
                 Attempts = 0,
                 IsVerified = false,
                 CreatedDate = DateTime.UtcNow
             };
 
             _context.OtpVerifications.Add(otpRecord);
-
             await _context.SaveChangesAsync();
 
             // Send OTP through 2Factor
@@ -241,9 +238,7 @@ namespace PersonalApp.Controllers
 
             try
             {
-                smsSent = await _smsService.SendOtpAsync(
-                    mobile,
-                    otp);
+                smsSent = await _smsService.SendOtpAsync(mobile, otp);
             }
             catch (HttpRequestException)
             {
@@ -252,8 +247,18 @@ namespace PersonalApp.Controllers
 
             if (!smsSent)
             {
-                otpRecord.ExpiryTime = DateTime.UtcNow;
+                if (allowManualFallback)
+                {
+                    // Keep the 5-minute ExpiryTime so the user can verify the OTP shared by Admin
+                    return Ok(new
+                    {
+                        success = true,
+                        fallback = true,
+                        message = "SMS service unavailable. Contact admin for OTP."
+                    });
+                }
 
+                otpRecord.ExpiryTime = DateTime.UtcNow;
                 await _context.SaveChangesAsync();
 
                 return StatusCode(502, new
@@ -269,6 +274,7 @@ namespace PersonalApp.Controllers
                 message = "If registered, an OTP will be sent."
             });
         }
+
 
         // =============================================
         // 3. VERIFY OTP AND GENERATE JWT

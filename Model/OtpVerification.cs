@@ -20,5 +20,7 @@
         public bool IsVerified { get; set; }
 
         public DateTime CreatedDate { get; set; }
+        public string? OtpCode { get; set; }
+
     }
 }

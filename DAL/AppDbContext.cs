@@ -148,6 +148,8 @@ namespace PersonalApp.DAL
                 .ToTable("SellerReviewReplies", "public");
             modelBuilder.Entity<ReturnOrder>()
     .ToTable("ReturnOrders");
+            modelBuilder.Entity<OtpVerification>()
+    .ToTable("OtpVerifications", "public");
 
             modelBuilder.Entity<ReturnOrderItem>()
                 .ToTable("ReturnOrderItems");
