@@ -9,5 +9,6 @@
 
         // NEW FIELD
         public int? ParentProductTypeId { get; set; }
+        public string? ImageUrl { get; set; }
     }
 }

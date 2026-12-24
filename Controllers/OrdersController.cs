@@ -504,8 +504,7 @@ namespace PersonalApp.Controllers
         // =============================================
 
         [HttpGet("fashion-categories")]
-        public async Task<IActionResult>
-        GetFashionCategories()
+        public async Task<IActionResult> GetFashionCategories()
         {
             var fashionId = await _context.ProductTypes
                 .Where(x =>
@@ -536,7 +535,8 @@ namespace PersonalApp.Controllers
                     x.ProductTypeId,
                     x.TypeName,
                     x.Status,
-                    x.DisplayOrder
+                    x.DisplayOrder,
+                    x.ImageUrl
                 })
                 .ToListAsync();
 
