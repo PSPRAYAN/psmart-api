@@ -80,24 +80,36 @@ namespace PersonalApp.Controllers
         public async Task<IActionResult> GetCategories()
         {
             var categories = await _context.ProductTypes
+                .AsNoTracking()
                 .Where(x =>
-                    x.TypeName == "Home needs" ||
-                    x.TypeName == "Rice Grains" ||
-                    x.TypeName == "Dry Fruits Masalas" ||
-                    x.TypeName == "Dairy" ||
-                    x.TypeName == "Snacks" ||
-                    x.TypeName == "Vegetables" ||
-                    x.TypeName == "Beverages")
+                    x.Status &&
+                    (
+                        x.ParentProductTypeId == 7 ||
+                        x.ProductTypeId == 7 ||
+                        x.TypeName == "Home needs" ||
+                        x.TypeName == "Rice Grains" ||
+                        x.TypeName == "Dry Fruits Masalas" ||
+                        x.TypeName == "Dairy" ||
+                        x.TypeName == "Snacks" ||
+                        x.TypeName == "Vegetables" ||
+                        x.TypeName == "Beverages"
+                    ))
                 .OrderBy(x => x.DisplayOrder)
+                .ThenBy(x => x.TypeName)
                 .Select(x => new
                 {
                     x.ProductTypeId,
-                    x.TypeName
+                    x.TypeName,
+                    x.Status,
+                    x.DisplayOrder,
+                    x.ParentProductTypeId,
+                    x.ImageUrl
                 })
                 .ToListAsync();
 
             return Ok(categories);
         }
+
         [HttpGet("topdeals")]
         public async Task<IActionResult> GetTopDeals(
 int page = 1,
