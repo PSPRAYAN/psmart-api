@@ -790,159 +790,219 @@ namespace PersonalApp.Controllers
         }
 
         [HttpPost("bulk-upload")]
-    [RequestSizeLimit(104_857_600)] // 100 MB for Excel + folder images
-    public async Task<IActionResult> BulkUploadProducts([FromForm] BulkProductUploadDto dto)
-    {
-        if (dto?.ExcelFile == null || dto.ExcelFile.Length == 0)
-            return BadRequest("Excel file (.xlsx) is required.");
+        [RequestSizeLimit(104_857_600)] // 100 MB for Excel + folder images
+        public async Task<IActionResult> BulkUploadProducts([FromForm] BulkProductUploadDto dto)
+        {
+            if (dto?.ExcelFile == null || dto.ExcelFile.Length == 0)
+                return BadRequest("Excel file (.xlsx) is required.");
 
-        var blobConnection = _configuration["AzureBlobStorage:ConnectionString"];
-        var containerName = _configuration["AzureBlobStorage:Container"];
-        if (string.IsNullOrWhiteSpace(blobConnection) || string.IsNullOrWhiteSpace(containerName))
-            return BadRequest("Azure Blob Storage configuration is missing.");
+            var blobConnection = _configuration["AzureBlobStorage:ConnectionString"];
+            var containerName = _configuration["AzureBlobStorage:Container"];
+            if (string.IsNullOrWhiteSpace(blobConnection) || string.IsNullOrWhiteSpace(containerName))
+                return BadRequest("Azure Blob Storage configuration is missing.");
 
-            var validTypeIds = (await _context.ProductTypes
-           .AsNoTracking()
-           .Select(t => t.ProductTypeId)
-           .ToListAsync())
-           .ToHashSet();
-
+            var validTypeIdList = await _context.ProductTypes
+                .AsNoTracking()
+                .Select(t => t.ProductTypeId)
+                .ToListAsync();
+            var validTypeIds = new HashSet<int>(validTypeIdList);
 
             // Map uploaded images by SKU prefix before '_' (e.g., B09CDPVT3J.jpg or B09CDPVT3J_1.jpg)
             var imageMap = (dto.Images ?? new List<IFormFile>())
-            .Where(f => f.Length > 0)
-            .Select(f =>
+                .Where(f => f.Length > 0)
+                .Select(f =>
+                {
+                    var baseName = Path.GetFileNameWithoutExtension(f.FileName).Trim();
+                    var skuKey = baseName.Split('_')[0].ToUpperInvariant();
+                    return new { SkuKey = skuKey, File = f };
+                })
+                .GroupBy(x => x.SkuKey)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.File).Take(5).ToList());
+
+            var container = new BlobContainerClient(blobConnection, containerName);
+            await container.CreateIfNotExistsAsync();
+
+            var insertedProducts = new List<object>();
+            var skippedRows = new List<object>();
+
+            await using var transaction = await _context.Database.BeginTransactionAsync();
+
+            try
             {
-                var baseName = Path.GetFileNameWithoutExtension(f.FileName).Trim();
-                var skuKey = baseName.Split('_')[0].ToUpperInvariant();
-                return new { SkuKey = skuKey, File = f };
-            })
-            .GroupBy(x => x.SkuKey)
-            .ToDictionary(g => g.Key, g => g.Select(x => x.File).Take(5).ToList());
+                using var stream = dto.ExcelFile.OpenReadStream();
+                using var workbook = new XLWorkbook(stream);
+                var worksheet = workbook.Worksheets.FirstOrDefault();
 
-        var container = new BlobContainerClient(blobConnection, containerName);
-        await container.CreateIfNotExistsAsync();
+                if (worksheet == null)
+                    return BadRequest("Excel worksheet not found.");
 
-        var insertedProducts = new List<object>();
-        var skippedRows = new List<object>();
+                var lastRow = worksheet.LastRowUsed()?.RowNumber() ?? 1;
 
-        await using var transaction = await _context.Database.BeginTransactionAsync();
-
-        try
-        {
-            using var stream = dto.ExcelFile.OpenReadStream();
-            using var workbook = new XLWorkbook(stream);
-            var worksheet = workbook.Worksheets.FirstOrDefault();
-
-            if (worksheet == null)
-                return BadRequest("Excel worksheet not found.");
-
-            var lastRow = worksheet.LastRowUsed()?.RowNumber() ?? 1;
-
-            for (int row = 2; row <= lastRow; row++)
-            {
-                var productCode = worksheet.Cell(row, 1).GetString().Trim().ToUpperInvariant();
-                var productName = worksheet.Cell(row, 2).GetString().Trim();
-                var description = worksheet.Cell(row, 3).GetString().Trim();
-                var typeIdOk = int.TryParse(worksheet.Cell(row, 4).GetString().Trim(), out int productTypeId);
-                var sellerIdOk = int.TryParse(worksheet.Cell(row, 5).GetString().Trim(), out int sellerId);
-                var mrpOk = decimal.TryParse(worksheet.Cell(row, 6).GetString().Trim(), out decimal mrp);
-                var sellerPriceOk = decimal.TryParse(worksheet.Cell(row, 7).GetString().Trim(), out decimal sellerPrice);
-                var qtyOk = int.TryParse(worksheet.Cell(row, 8).GetString().Trim(), out int quantity);
-                var platform = worksheet.Cell(row, 9).GetString().Trim();
-                var rawUrl = worksheet.Cell(row, 10).GetString().Trim();
-
-                if (string.IsNullOrWhiteSpace(productCode) || string.IsNullOrWhiteSpace(productName))
+                for (int row = 2; row <= lastRow; row++)
                 {
-                    skippedRows.Add(new { Row = row, Reason = "ProductCode or ProductName is missing." });
-                    continue;
-                }
+                    var productCode = worksheet.Cell(row, 1).GetFormattedString().Trim().ToUpperInvariant();
+                    var productName = worksheet.Cell(row, 2).GetFormattedString().Trim();
 
-                if (!typeIdOk || !validTypeIds.Contains(productTypeId))
-                {
-                    skippedRows.Add(new { Row = row, ProductCode = productCode, Reason = "Invalid ProductTypeId." });
-                    continue;
-                }
+                    // Skip completely blank rows
+                    if (string.IsNullOrWhiteSpace(productCode) && string.IsNullOrWhiteSpace(productName))
+                        continue;
 
-                if (!mrpOk || !sellerPriceOk || !qtyOk || sellerPrice <= 0 || quantity < 0)
-                {
-                    skippedRows.Add(new { Row = row, ProductCode = productCode, Reason = "Invalid MRP, SellerPrice, or Quantity." });
-                    continue;
-                }
+                    var typeIdOk = TryReadInt(worksheet.Cell(row, 3), out int productTypeId, out string rawTypeId);
+                    var mrpOk = TryReadDecimal(worksheet.Cell(row, 4), out decimal mrp);
+                    var sellerPriceOk = TryReadDecimal(worksheet.Cell(row, 5), out decimal sellerPrice);
+                    var qtyOk = TryReadInt(worksheet.Cell(row, 6), out int quantity, out _);
+                    var platform = worksheet.Cell(row, 7).GetFormattedString().Trim();
+                    var rawUrl = worksheet.Cell(row, 8).GetFormattedString().Trim();
+                    var description = worksheet.Cell(row, 9).GetFormattedString().Trim();
+                    var sellerIdOk = TryReadInt(worksheet.Cell(row, 10), out int sellerId, out _);
 
-                var (normalizedPlatform, sourceId, cleanUrl) = NormalizeMarketplaceUrl(platform, rawUrl, productCode);
-
-                var product = new Product
-                {
-                    ProductName = productName,
-                    Description = description,
-                    ProductTypeId = productTypeId,
-                    SellerId = sellerIdOk && sellerId > 0 ? sellerId : 1,
-                    MRP = mrp,
-                    SellerPrice = sellerPrice,
-                    ProfitPercentage = 0,
-                    SellingPrice = sellerPrice,
-                    DiscountPercentage = 0,
-                    Quantity = quantity,
-                    Status = "Pending",
-                    CreatedDate = DateTime.UtcNow,
-                    SourcePlatform = normalizedPlatform,
-                    SourceProductId = sourceId,
-                    SourceUrl = cleanUrl
-                };
-
-                _context.Products.Add(product);
-                await _context.SaveChangesAsync();
-
-                int order = 1;
-                if (imageMap.TryGetValue(productCode, out var matchedFiles))
-                {
-                    foreach (var file in matchedFiles)
+                    if (string.IsNullOrWhiteSpace(productCode) || string.IsNullOrWhiteSpace(productName))
                     {
-                        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
-                        var blobName = $"bulk/{productCode}/{Guid.NewGuid():N}{ext}";
-                        var blobClient = container.GetBlobClient(blobName);
-
-                        await using var fileStream = file.OpenReadStream();
-                        await blobClient.UploadAsync(fileStream, overwrite: true);
-
-                        _context.ProductImages.Add(new ProductImage
+                        skippedRows.Add(new
                         {
-                            ProductId = product.ProductId,
-                            ImageUrl = blobClient.Uri.ToString(),
-                            DisplayOrder = order++,
-                            CreatedDate = DateTime.UtcNow
+                            Row = row,
+                            ProductCode = productCode,
+                            Reason = "ProductCode or ProductName is missing."
                         });
+                        continue;
                     }
+
+                    if (!typeIdOk || !validTypeIds.Contains(productTypeId))
+                    {
+                        skippedRows.Add(new
+                        {
+                            Row = row,
+                            ProductCode = productCode,
+                            RawProductTypeId = rawTypeId,
+                            Reason = $"Invalid ProductTypeId ('{rawTypeId}')."
+                        });
+                        continue;
+                    }
+
+                    if (!mrpOk || !sellerPriceOk || !qtyOk || sellerPrice <= 0 || quantity < 0)
+                    {
+                        skippedRows.Add(new
+                        {
+                            Row = row,
+                            ProductCode = productCode,
+                            Reason = "Invalid MRP, SellerPrice, or Quantity."
+                        });
+                        continue;
+                    }
+
+                    var (normalizedPlatform, sourceId, cleanUrl) =
+                        NormalizeMarketplaceUrl(platform, rawUrl, productCode);
+
+                    var product = new Product
+                    {
+                        ProductName = productName,
+                        Description = description,
+                        ProductTypeId = productTypeId,
+                        SellerId = sellerIdOk && sellerId > 0 ? sellerId : 1,
+                        MRP = mrp,
+                        SellerPrice = sellerPrice,
+                        ProfitPercentage = 0,
+                        SellingPrice = sellerPrice,
+                        DiscountPercentage = 0,
+                        Quantity = quantity,
+                        Status = "Pending",
+                        CreatedDate = DateTime.UtcNow,
+                        SourcePlatform = normalizedPlatform,
+                        SourceProductId = sourceId,
+                        SourceUrl = cleanUrl
+                    };
+
+                    _context.Products.Add(product);
                     await _context.SaveChangesAsync();
+
+                    int order = 1;
+                    if (imageMap.TryGetValue(productCode, out var matchedFiles))
+                    {
+                        foreach (var file in matchedFiles)
+                        {
+                            var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                            var blobName = $"bulk/{productCode}/{Guid.NewGuid():N}{ext}";
+                            var blobClient = container.GetBlobClient(blobName);
+
+                            await using var fileStream = file.OpenReadStream();
+                            await blobClient.UploadAsync(fileStream, overwrite: true);
+
+                            _context.ProductImages.Add(new ProductImage
+                            {
+                                ProductId = product.ProductId,
+                                ImageUrl = blobClient.Uri.ToString(),
+                                DisplayOrder = order++,
+                                CreatedDate = DateTime.UtcNow
+                            });
+                        }
+                        await _context.SaveChangesAsync();
+                    }
+
+                    insertedProducts.Add(new
+                    {
+                        Row = row,
+                        product.ProductId,
+                        ProductCode = productCode,
+                        ImagesUploaded = order - 1
+                    });
                 }
 
-                insertedProducts.Add(new
+                await transaction.CommitAsync();
+
+                return Ok(new
                 {
-                    Row = row,
-                    product.ProductId,
-                    ProductCode = productCode,
-                    ImagesUploaded = order - 1
+                    Message = "Bulk upload completed.",
+                    InsertedCount = insertedProducts.Count,
+                    SkippedCount = skippedRows.Count,
+                    Inserted = insertedProducts,
+                    Skipped = skippedRows
                 });
             }
-
-            await transaction.CommitAsync();
-
-            return Ok(new
+            catch (Exception ex)
             {
-                Message = "Bulk upload completed.",
-                InsertedCount = insertedProducts.Count,
-                SkippedCount = skippedRows.Count,
-                Inserted = insertedProducts,
-                Skipped = skippedRows
-            });
+                await transaction.RollbackAsync();
+                return StatusCode(500, new { Message = "Bulk upload failed.", Error = ex.Message });
+            }
         }
-        catch (Exception ex)
+
+        private static bool TryReadInt(IXLCell cell, out int value, out string rawText)
         {
-            await transaction.RollbackAsync();
-            return StatusCode(500, new { Message = "Bulk upload failed.", Error = ex.Message });
+            rawText = cell.GetFormattedString().Trim();
+
+            if (cell.DataType == XLDataType.Number)
+            {
+                var num = cell.GetDouble();
+                if (Math.Abs(num % 1) < 0.000001)
+                {
+                    value = Convert.ToInt32(num);
+                    return true;
+                }
+            }
+
+            if (int.TryParse(rawText, System.Globalization.NumberStyles.Integer | System.Globalization.NumberStyles.AllowThousands,
+                System.Globalization.CultureInfo.InvariantCulture, out value))
+                return true;
+
+            var fallback = cell.GetString().Trim();
+            rawText = string.IsNullOrWhiteSpace(fallback) ? rawText : fallback;
+            return int.TryParse(rawText, out value);
         }
-    }
+
+        private static bool TryReadDecimal(IXLCell cell, out decimal value)
+        {
+            if (cell.DataType == XLDataType.Number)
+            {
+                value = Convert.ToDecimal(cell.GetDouble());
+                return true;
+            }
+
+            var text = cell.GetFormattedString().Trim();
+            return decimal.TryParse(
+                text,
+                System.Globalization.NumberStyles.Number,
+                System.Globalization.CultureInfo.InvariantCulture,
+                out value);
+        }
 
         [HttpPost("upload-images-by-code")]
         [RequestSizeLimit(104_857_600)]
