@@ -679,7 +679,7 @@ namespace PersonalApp.Controllers
             return Ok(products);
         }
 
-        [AllowAnonymous]
+
         [HttpGet("bulk-upload-template")]
         public async Task<IActionResult> DownloadBulkUploadTemplate()
         {
