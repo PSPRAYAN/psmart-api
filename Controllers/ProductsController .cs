@@ -626,23 +626,26 @@ namespace PersonalApp.Controllers
                 Data = products
             });
         }
-        [AllowAnonymous]
         [HttpGet("todays-deals")]
+        [AllowAnonymous]
         public async Task<IActionResult> GetTodaysDeals()
         {
-            var products = await _context.Products
-                .Include(x => x.ProductImages)
-               .Where(x =>
-    x.Status == "Approved" &&
-    x.DiscountPercentage > 0)
-.OrderByDescending(
-    x => x.DiscountPercentage)
-                .ThenByDescending(x => x.CreatedDate)
+            const int todayDealsTypeId = 11;
+
+            var deals = await _context.Products
+                .AsNoTracking()
+                .Include(p => p.ProductImages.OrderBy(i => i.DisplayOrder))
+                .Where(p => p.Status == "Approved" &&
+                           (p.ProductTypeId == todayDealsTypeId || p.DiscountPercentage > 0))
+                .OrderByDescending(p => p.ProductTypeId == todayDealsTypeId)
+                .ThenByDescending(p => p.DiscountPercentage)
+                .ThenByDescending(p => p.ProductId)
                 .Take(12)
                 .ToListAsync();
 
-            return Ok(products);
+            return Ok(deals);
         }
+
         [AllowAnonymous]
         [HttpGet("search-suggestions")]
         public async Task<IActionResult> SearchSuggestions(string keyword)
