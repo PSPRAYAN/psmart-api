@@ -635,16 +635,15 @@ namespace PersonalApp.Controllers
             var deals = await _context.Products
                 .AsNoTracking()
                 .Include(p => p.ProductImages.OrderBy(i => i.DisplayOrder))
-                .Where(p => p.Status == "Approved" &&
-                           (p.ProductTypeId == todayDealsTypeId || p.DiscountPercentage > 0))
-                .OrderByDescending(p => p.ProductTypeId == todayDealsTypeId)
-                .ThenByDescending(p => p.DiscountPercentage)
+                .Where(p => p.Status == "Approved" && p.ProductTypeId == todayDealsTypeId)
+                .OrderByDescending(p => p.DiscountPercentage)
                 .ThenByDescending(p => p.ProductId)
                 .Take(12)
                 .ToListAsync();
 
             return Ok(deals);
         }
+
 
         [AllowAnonymous]
         [HttpGet("search-suggestions")]
