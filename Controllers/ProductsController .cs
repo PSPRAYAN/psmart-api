@@ -4,6 +4,9 @@ using PersonalApp.Model;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.EntityFrameworkCore;
 using Azure.Storage.Blobs;
+using System.Text.RegularExpressions;
+using System.Text.RegularExpressions;
+using ClosedXML.Excel;
 namespace PersonalApp.Controllers
 {
     [Authorize]
@@ -676,6 +679,383 @@ namespace PersonalApp.Controllers
             return Ok(products);
         }
 
+        [AllowAnonymous]
+        [HttpGet("bulk-upload-template")]
+        public async Task<IActionResult> DownloadBulkUploadTemplate()
+        {
+            using var workbook = new XLWorkbook();
+
+            // =========================================
+            // SHEET 1: PRODUCTS TEMPLATE
+            // =========================================
+            var ws = workbook.Worksheets.Add("Products");
+
+            // Mandatory columns FIRST, Optional columns LAST
+            var headers = new[]
+            {
+        new { Name = "ProductCode*",      IsMandatory = true },
+        new { Name = "ProductName*",      IsMandatory = true },
+        new { Name = "ProductTypeId*",    IsMandatory = true },
+        new { Name = "MRP*",              IsMandatory = true },
+        new { Name = "SellerPrice*",      IsMandatory = true },
+        new { Name = "Quantity*",         IsMandatory = true },
+        new { Name = "SourcePlatform*",   IsMandatory = true },
+        new { Name = "SourceUrl*",        IsMandatory = true },
+        // Optional / Not Mandatory columns LAST
+        new { Name = "Description",       IsMandatory = false },
+        new { Name = "SellerId",          IsMandatory = false }
+    };
+
+            for (int col = 0; col < headers.Length; col++)
+            {
+                var cell = ws.Cell(1, col + 1);
+                cell.Value = headers[col].Name;
+                cell.Style.Font.Bold = true;
+                cell.Style.Font.FontColor = XLColor.White;
+                cell.Style.Fill.BackgroundColor = headers[col].IsMandatory
+                    ? XLColor.FromHtml("#1D4ED8") // Blue = Mandatory
+                    : XLColor.FromHtml("#475569"); // Slate Gray = Optional
+                cell.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+            }
+
+            // Sample Row 2: Amazon example
+            ws.Cell(2, 1).Value = "B09CDPVT3J";
+            ws.Cell(2, 2).Value = "APNIMARKET Ganesha Idol";
+            ws.Cell(2, 3).Value = 1;
+            ws.Cell(2, 4).Value = 1299;
+            ws.Cell(2, 5).Value = 799;
+            ws.Cell(2, 6).Value = 10;
+            ws.Cell(2, 7).Value = "Amazon";
+            ws.Cell(2, 8).Value = "https://www.amazon.in/dp/B09CDPVT3J";
+            ws.Cell(2, 9).Value = "Decorative Vinayaka idol for home";
+            ws.Cell(2, 10).Value = 1;
+
+            // Sample Row 3: Flipkart example
+            ws.Cell(3, 1).Value = "MOBGTAGPAQNVFZZY";
+            ws.Cell(3, 2).Value = "Sample Flipkart Product";
+            ws.Cell(3, 3).Value = 2;
+            ws.Cell(3, 4).Value = 999;
+            ws.Cell(3, 5).Value = 650;
+            ws.Cell(3, 6).Value = 5;
+            ws.Cell(3, 7).Value = "Flipkart";
+            ws.Cell(3, 8).Value = "https://www.flipkart.com/p/itm?pid=MOBGTAGPAQNVFZZY";
+            ws.Cell(3, 9).Value = "Optional description here";
+            ws.Cell(3, 10).Value = 1;
+
+            // Light hint styling for sample rows
+            ws.Range(2, 1, 3, headers.Length).Style.Font.Italic = true;
+            ws.Range(2, 1, 3, headers.Length).Style.Font.FontColor = XLColor.FromHtml("#64748B");
+
+            // Dropdown validation for SourcePlatform (Column G)
+            var platformValidation = ws.Range(2, 7, 500, 7).CreateDataValidation();
+            platformValidation.List("\"Amazon,Flipkart,Other\"", true);
+
+            ws.Columns().AdjustToContents();
+            ws.SheetView.FreezeRows(1);
+
+            // =========================================
+            // SHEET 2: PRODUCT TYPES REFERENCE
+            // =========================================
+            var typesSheet = workbook.Worksheets.Add("ProductTypes_Reference");
+            typesSheet.Cell(1, 1).Value = "ProductTypeId";
+            typesSheet.Cell(1, 2).Value = "TypeName";
+            typesSheet.Range(1, 1, 1, 2).Style.Font.Bold = true;
+            typesSheet.Range(1, 1, 1, 2).Style.Fill.BackgroundColor = XLColor.FromHtml("#E2E8F0");
+
+            var productTypes = await _context.ProductTypes
+                .AsNoTracking()
+                .Where(x => x.Status)
+                .OrderBy(x => x.DisplayOrder)
+                .Select(x => new { x.ProductTypeId, x.TypeName })
+                .ToListAsync();
+
+            for (int i = 0; i < productTypes.Count; i++)
+            {
+                typesSheet.Cell(i + 2, 1).Value = productTypes[i].ProductTypeId;
+                typesSheet.Cell(i + 2, 2).Value = productTypes[i].TypeName;
+            }
+
+            typesSheet.Columns().AdjustToContents();
+
+            // Return as downloadable .xlsx
+            using var stream = new MemoryStream();
+            workbook.SaveAs(stream);
+            var content = stream.ToArray();
+
+            return File(
+                content,
+                "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                "PSMart_BulkUpload_Template.xlsx"
+            );
+        }
+
+        [HttpPost("bulk-upload")]
+    [RequestSizeLimit(104_857_600)] // 100 MB for Excel + folder images
+    public async Task<IActionResult> BulkUploadProducts([FromForm] BulkProductUploadDto dto)
+    {
+        if (dto?.ExcelFile == null || dto.ExcelFile.Length == 0)
+            return BadRequest("Excel file (.xlsx) is required.");
+
+        var blobConnection = _configuration["AzureBlobStorage:ConnectionString"];
+        var containerName = _configuration["AzureBlobStorage:Container"];
+        if (string.IsNullOrWhiteSpace(blobConnection) || string.IsNullOrWhiteSpace(containerName))
+            return BadRequest("Azure Blob Storage configuration is missing.");
+
+            var validTypeIds = (await _context.ProductTypes
+           .AsNoTracking()
+           .Select(t => t.ProductTypeId)
+           .ToListAsync())
+           .ToHashSet();
+
+
+            // Map uploaded images by SKU prefix before '_' (e.g., B09CDPVT3J.jpg or B09CDPVT3J_1.jpg)
+            var imageMap = (dto.Images ?? new List<IFormFile>())
+            .Where(f => f.Length > 0)
+            .Select(f =>
+            {
+                var baseName = Path.GetFileNameWithoutExtension(f.FileName).Trim();
+                var skuKey = baseName.Split('_')[0].ToUpperInvariant();
+                return new { SkuKey = skuKey, File = f };
+            })
+            .GroupBy(x => x.SkuKey)
+            .ToDictionary(g => g.Key, g => g.Select(x => x.File).Take(5).ToList());
+
+        var container = new BlobContainerClient(blobConnection, containerName);
+        await container.CreateIfNotExistsAsync();
+
+        var insertedProducts = new List<object>();
+        var skippedRows = new List<object>();
+
+        await using var transaction = await _context.Database.BeginTransactionAsync();
+
+        try
+        {
+            using var stream = dto.ExcelFile.OpenReadStream();
+            using var workbook = new XLWorkbook(stream);
+            var worksheet = workbook.Worksheets.FirstOrDefault();
+
+            if (worksheet == null)
+                return BadRequest("Excel worksheet not found.");
+
+            var lastRow = worksheet.LastRowUsed()?.RowNumber() ?? 1;
+
+            for (int row = 2; row <= lastRow; row++)
+            {
+                var productCode = worksheet.Cell(row, 1).GetString().Trim().ToUpperInvariant();
+                var productName = worksheet.Cell(row, 2).GetString().Trim();
+                var description = worksheet.Cell(row, 3).GetString().Trim();
+                var typeIdOk = int.TryParse(worksheet.Cell(row, 4).GetString().Trim(), out int productTypeId);
+                var sellerIdOk = int.TryParse(worksheet.Cell(row, 5).GetString().Trim(), out int sellerId);
+                var mrpOk = decimal.TryParse(worksheet.Cell(row, 6).GetString().Trim(), out decimal mrp);
+                var sellerPriceOk = decimal.TryParse(worksheet.Cell(row, 7).GetString().Trim(), out decimal sellerPrice);
+                var qtyOk = int.TryParse(worksheet.Cell(row, 8).GetString().Trim(), out int quantity);
+                var platform = worksheet.Cell(row, 9).GetString().Trim();
+                var rawUrl = worksheet.Cell(row, 10).GetString().Trim();
+
+                if (string.IsNullOrWhiteSpace(productCode) || string.IsNullOrWhiteSpace(productName))
+                {
+                    skippedRows.Add(new { Row = row, Reason = "ProductCode or ProductName is missing." });
+                    continue;
+                }
+
+                if (!typeIdOk || !validTypeIds.Contains(productTypeId))
+                {
+                    skippedRows.Add(new { Row = row, ProductCode = productCode, Reason = "Invalid ProductTypeId." });
+                    continue;
+                }
+
+                if (!mrpOk || !sellerPriceOk || !qtyOk || sellerPrice <= 0 || quantity < 0)
+                {
+                    skippedRows.Add(new { Row = row, ProductCode = productCode, Reason = "Invalid MRP, SellerPrice, or Quantity." });
+                    continue;
+                }
+
+                var (normalizedPlatform, sourceId, cleanUrl) = NormalizeMarketplaceUrl(platform, rawUrl, productCode);
+
+                var product = new Product
+                {
+                    ProductName = productName,
+                    Description = description,
+                    ProductTypeId = productTypeId,
+                    SellerId = sellerIdOk && sellerId > 0 ? sellerId : 1,
+                    MRP = mrp,
+                    SellerPrice = sellerPrice,
+                    ProfitPercentage = 0,
+                    SellingPrice = sellerPrice,
+                    DiscountPercentage = 0,
+                    Quantity = quantity,
+                    Status = "Pending",
+                    CreatedDate = DateTime.UtcNow,
+                    SourcePlatform = normalizedPlatform,
+                    SourceProductId = sourceId,
+                    SourceUrl = cleanUrl
+                };
+
+                _context.Products.Add(product);
+                await _context.SaveChangesAsync();
+
+                int order = 1;
+                if (imageMap.TryGetValue(productCode, out var matchedFiles))
+                {
+                    foreach (var file in matchedFiles)
+                    {
+                        var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                        var blobName = $"bulk/{productCode}/{Guid.NewGuid():N}{ext}";
+                        var blobClient = container.GetBlobClient(blobName);
+
+                        await using var fileStream = file.OpenReadStream();
+                        await blobClient.UploadAsync(fileStream, overwrite: true);
+
+                        _context.ProductImages.Add(new ProductImage
+                        {
+                            ProductId = product.ProductId,
+                            ImageUrl = blobClient.Uri.ToString(),
+                            DisplayOrder = order++,
+                            CreatedDate = DateTime.UtcNow
+                        });
+                    }
+                    await _context.SaveChangesAsync();
+                }
+
+                insertedProducts.Add(new
+                {
+                    Row = row,
+                    product.ProductId,
+                    ProductCode = productCode,
+                    ImagesUploaded = order - 1
+                });
+            }
+
+            await transaction.CommitAsync();
+
+            return Ok(new
+            {
+                Message = "Bulk upload completed.",
+                InsertedCount = insertedProducts.Count,
+                SkippedCount = skippedRows.Count,
+                Inserted = insertedProducts,
+                Skipped = skippedRows
+            });
+        }
+        catch (Exception ex)
+        {
+            await transaction.RollbackAsync();
+            return StatusCode(500, new { Message = "Bulk upload failed.", Error = ex.Message });
+        }
+    }
+
+        [HttpPost("upload-images-by-code")]
+        [RequestSizeLimit(104_857_600)]
+        public async Task<IActionResult> UploadImagesByProductCode([FromForm] BulkProductImagesDto dto)
+        {
+            if (dto?.Images == null || !dto.Images.Any())
+                return BadRequest("No images received.");
+
+            var blobConnection = _configuration["AzureBlobStorage:ConnectionString"];
+            var containerName = _configuration["AzureBlobStorage:Container"];
+            if (string.IsNullOrWhiteSpace(blobConnection) || string.IsNullOrWhiteSpace(containerName))
+                return BadRequest("Azure Blob Storage configuration is missing.");
+
+            var groupedFiles = dto.Images
+                .Where(f => f.Length > 0)
+                .Select(f =>
+                {
+                    var baseName = Path.GetFileNameWithoutExtension(f.FileName).Trim().ToUpperInvariant();
+                    var sku = baseName.Split('_')[0];
+                    return new { Sku = sku, File = f };
+                })
+                .GroupBy(x => x.Sku)
+                .ToDictionary(g => g.Key, g => g.Select(x => x.File).Take(5).ToList());
+
+            var skus = groupedFiles.Keys.ToList();
+
+            var products = await _context.Products
+                .Include(p => p.ProductImages)
+                .Where(p => p.SourceProductId != null && skus.Contains(p.SourceProductId.ToUpper()))
+                .ToListAsync();
+
+            var productByCode = products
+                .GroupBy(p => p.SourceProductId!.ToUpperInvariant())
+                .ToDictionary(g => g.Key, g => g.OrderByDescending(p => p.ProductId).First());
+
+            var container = new BlobContainerClient(blobConnection, containerName);
+            await container.CreateIfNotExistsAsync();
+
+            int uploadedCount = 0;
+            var unmatchedSkus = new List<string>();
+
+            foreach (var (sku, files) in groupedFiles)
+            {
+                if (!productByCode.TryGetValue(sku, out var product))
+                {
+                    unmatchedSkus.Add(sku);
+                    continue;
+                }
+
+                int nextOrder = product.ProductImages.Count + 1;
+
+                foreach (var file in files)
+                {
+                    var ext = Path.GetExtension(file.FileName).ToLowerInvariant();
+                    var blobName = $"bulk/{sku}/{Guid.NewGuid():N}{ext}";
+                    var blobClient = container.GetBlobClient(blobName);
+
+                    await using var stream = file.OpenReadStream();
+                    await blobClient.UploadAsync(stream, overwrite: true);
+
+                    _context.ProductImages.Add(new ProductImage
+                    {
+                        ProductId = product.ProductId,
+                        ImageUrl = blobClient.Uri.ToString(),
+                        DisplayOrder = nextOrder++,
+                        CreatedDate = DateTime.UtcNow
+                    });
+                    uploadedCount++;
+                }
+            }
+
+            await _context.SaveChangesAsync();
+
+            return Ok(new
+            {
+                Message = "Images uploaded and linked.",
+                UploadedCount = uploadedCount,
+                MatchedProducts = products.Count,
+                UnmatchedSkus = unmatchedSkus
+            });
+        }
+        private static (string Platform, string SourceId, string CleanUrl) NormalizeMarketplaceUrl(
+        string platform,
+        string rawUrl,
+        string fallbackCode)
+    {
+        var p = (platform ?? "").Trim();
+        var url = (rawUrl ?? "").Trim();
+
+        if (p.Contains("amazon", StringComparison.OrdinalIgnoreCase) || url.Contains("amazon.", StringComparison.OrdinalIgnoreCase))
+        {
+            var match = Regex.Match(url, @"/(?:dp|gp/product)/([A-Z0-9]{10})", RegexOptions.IgnoreCase);
+            var asin = match.Success ? match.Groups[1].Value.ToUpperInvariant() : fallbackCode;
+            var clean = $"https://www.amazon.in/dp/{asin}";
+            return ("Amazon", asin, clean);
+        }
+
+        if (p.Contains("flipkart", StringComparison.OrdinalIgnoreCase) || url.Contains("flipkart.", StringComparison.OrdinalIgnoreCase))
+        {
+            var match = Regex.Match(url, @"[?&]pid=([A-Z0-9]+)", RegexOptions.IgnoreCase);
+            var pid = match.Success ? match.Groups[1].Value.ToUpperInvariant() : fallbackCode;
+            var clean = string.IsNullOrWhiteSpace(url) ? $"https://www.flipkart.com/p/itm?pid={pid}" : url;
+            return ("Flipkart", pid, clean);
+        }
+
+        return (string.IsNullOrWhiteSpace(p) ? "Other" : p, fallbackCode, url);
+    }
+
+
+}
+    public class BulkProductImagesDto
+    {
+        public List<IFormFile> Images { get; set; } = new();
     }
 
 }

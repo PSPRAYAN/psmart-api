@@ -18,5 +18,9 @@
         public decimal DiscountPercentage { get; set; }
 
         public ProductReview? ProductReview { get; set; }
+        public string? SourcePlatform { get; set; }
+        public string? SourceProductId { get; set; }
+        public string? SourceUrl { get; set; }
+
     }
 }

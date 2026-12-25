@@ -713,6 +713,30 @@ namespace PersonalApp.Controllers
                 });
             }
         }
-    }
+        [HttpPut("{orderId}/packing")]
+        public async Task<IActionResult> UpdatePackingAndDeliveryDate(
+    int orderId,
+    [FromBody] UpdateOrderPackingDto dto)
+        {
+            var order = await _context.Orders.FirstOrDefaultAsync(x => x.OrderId == orderId);
+            if (order == null) return NotFound("Order not found.");
+
+            order.OrderStatus = string.IsNullOrWhiteSpace(dto.OrderStatus) ? "Processing" : dto.OrderStatus.Trim();
+            order.ExpectedDeliveryDate = DateTime.SpecifyKind(dto.ExpectedDeliveryDate, DateTimeKind.Utc);
+
+            await _context.SaveChangesAsync();
+
+            await TrySendOrderSmsAsync(order.CustomerId, order.OrderId, order.OrderStatus, order.TotalAmount);
+
+            return Ok(new
+            {
+                Message = "Packing status and expected delivery date updated.",
+                order.OrderId,
+                order.OrderStatus,
+                order.ExpectedDeliveryDate
+            });
+        }
 
     }
+
+}

@@ -16,5 +16,7 @@
 
         public string? Status { get; set; }
         public string OrderStatus { get; set; }
+        public DateTime? ExpectedDeliveryDate { get; set; }
+
     }
 }

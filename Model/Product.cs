@@ -27,6 +27,11 @@
         public int ProductTypeId { get; set; }
 
         public DateTime CreatedDate { get; set; }
+        public string? SourcePlatform { get; set; }
+        public string? SourceProductId { get; set; }
+        public string? SourceUrl { get; set; }
+        public DateTime? LastVerifiedDate { get; set; }
+
 
         public ICollection<ProductImage> ProductImages
         {
@@ -37,5 +42,6 @@
         public ICollection<ProductReview> Reviews { get; set; }
    = new List<ProductReview>();
     }
+
    
 }
